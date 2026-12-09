@@ -875,4 +875,14 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-lib-quote.is-full { max-height: none; overflow-y: visible; }
 .md-lib-out { margin-left: auto; height: 22px; padding: 0 8px; }
 .md-lib-when { margin-left: auto; white-space: nowrap; }
+/* 悬停才出现的滚动条（素材库金句/笔记限高滚动区） */
+.md-lib-card .md-card-quote, .md-lib-card .md-card-note p { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.md-lib-card:hover .md-card-quote, .md-lib-card:hover .md-card-note p, .md-lib-card .md-card-quote:focus-visible { scrollbar-color: var(--line-strong) transparent; }
+/* 全屏查看（素材库图片） */
+.md-lib-viewer { position: absolute; inset: 0; z-index: 70; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: var(--dsw-alias-bg-mask-1); animation: md-fade .18s both; }
+.md-lib-viewer img { max-width: 88%; max-height: 78%; border-radius: var(--r-lg); box-shadow: var(--dsw-elevation-prominent); }
+.md-lib-viewer p { margin: 0; color: var(--ink); font-size: 13px; max-width: 80%; text-align: center; }
+/* 图片卡 hover 的可查看提示 */
+.md-lib-zoom { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; corner-shape: round; background: rgb(0 0 0 / .45); backdrop-filter: blur(8px); color: #fff; opacity: 0; transition: opacity .2s; }
+.md-lib-card:hover .md-lib-zoom { opacity: 1; }
 .md-lib-hint { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink4, var(--ink3)); font-size: 11px; line-height: 17px; }

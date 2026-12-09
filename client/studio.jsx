@@ -583,6 +583,8 @@ function MaterialLibrary() {
   const item = useDesk(s => s.state?.items.find(i => i.id === s.library?.itemId))
   const snapshots = React.useMemo(() => validSnapshots(item), [item])
   const [expanded, setExpanded] = React.useState(null)
+  const [hoverId, setHoverId] = React.useState(null)
+  const [viewSnap, setViewSnap] = React.useState(null)
   // 条目被删/撤销掉时自动关闭；换条目时收起预览
   React.useEffect(() => { if (library && !item) setDesk({ library: null }) }, [library, item])
   React.useEffect(() => setExpanded(null), [library?.itemId])
@@ -591,6 +593,7 @@ function MaterialLibrary() {
   if (!library || !item) return null
   // 关闭分层：预览开着先收预览，收掉后再走关闭。Esc/遮罩/✕ 都汇到 Dialog 的 onClose，一处管齐。
   const close = () => {
+    if (viewSnap) { setViewSnap(null); return }
     if (expanded) { setExpanded(null); return }
     setDesk({ library: null })
   }
@@ -608,7 +611,12 @@ function MaterialLibrary() {
             const previewable = m.kind === 'image' || m.kind === 'video'
             return (
               <div key={m.id} className="md-wall-cell">
-              <article className={`md-card kind-${m.kind ?? 'note'} md-lib-card ${isOpen ? 'is-open' : ''}`} onClick={() => setExpanded(open => (open === m.id ? null : m.id))}>
+              <article
+                className={`md-card kind-${m.kind ?? 'note'} md-lib-card ${isOpen ? 'is-open' : ''}`}
+                onPointerEnter={() => setHoverId(m.id)}
+                onPointerLeave={() => setHoverId(null)}
+                onClick={() => setExpanded(open => (open === m.id ? null : m.id))}
+              >
                 <div className="md-lib-top">
                   <span className="md-lib-out-icon" title={running ? undefined : t('拆出')} aria-label={t('拆出')}>
                     <IconButton icon="trash" label={t('拆出')} disabled={running} onClick={(event) => {
@@ -618,10 +626,13 @@ function MaterialLibrary() {
                   </span>
                 </div>
                 {previewable && src ? (
-                  <div className="md-card-media">
+                  <div className="md-card-media" onClick={e => { if (m.kind === 'image') { e.stopPropagation(); setViewSnap(m) } }}>
+                    {/* 视频悬浮播放（与灵感墙 Card 同款交互）；图片点击进全屏查看 */}
                     {m.kind === 'video'
-                      ? <video className="md-media" src={src} muted loop playsInline preload="metadata" onClick={e => e.stopPropagation()} />
-                      : <img className="md-media" src={src} alt={m.title} loading="lazy" draggable={false} referrerPolicy="no-referrer" onClick={e => e.stopPropagation()} />}
+                      ? <video className="md-media" src={src} autoPlay={hoverId === m.id} muted loop playsInline preload="metadata" onPlay={e => e.currentTarget.play().catch(() => {})} onPause={e => { e.currentTarget.pause(); e.currentTarget.currentTime = 0 }} onClick={e => e.stopPropagation()} />
+                      : <img className="md-media" src={src} alt={m.title} loading="lazy" draggable={false} referrerPolicy="no-referrer" />}
+                    {m.kind === 'video' ? <span className="md-card-play"><Icon name="play" size={12} fill /></span> : null}
+                    {m.kind === 'image' ? <span className="md-lib-zoom" title={t('点击查看大图')}><Icon name="eye" size={13} /></span> : null}
                   </div>
                 ) : null}
                 {m.kind === 'quote' ? (
@@ -645,7 +656,15 @@ function MaterialLibrary() {
             )
           })}
         </div>
-        <p className="md-lib-hint">{t('点卡片展开原文全文预览（只读）；「拆出」→ 该灵感回到画布；Esc 关闭')}</p>
+        <p className="md-lib-hint">{t('点卡片展开原文全文预览（只读）；视频悬浮播放、图片点击全屏查看；「拆出」→ 该灵感回到画布；Esc 关闭')}</p>
+        {viewSnap ? (
+          // 素材库全屏查看：单张图片（快照无 production，不复用 Studio 的 Viewer）
+          <div className="md-lib-viewer" onClick={() => setViewSnap(null)}>
+            <img src={viewSnap.media?.src} alt={viewSnap.title} referrerPolicy="no-referrer" onClick={e => e.stopPropagation()} />
+            <p>{viewSnap.title}</p>
+            <button type="button" className="md-btn" onClick={() => setViewSnap(null)}>{t('关闭')}</button>
+          </div>
+        ) : null}
       </div>
     </Dialog>
   )
