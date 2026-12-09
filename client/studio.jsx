@@ -124,13 +124,15 @@ function IdeaCard({ item, live, settings }) {
       <IdeaBody item={item} disabled={running} />
       {validSnapshots(item).length ? (
         <button type="button" className="md-lib-btn" disabled={running} onClick={() => setDesk({ library: { itemId: item.id } })}>
-          <Icon name="folder" size={15} />
-          <span>{t('素材库')}</span>
-          <span className="md-lib-count">{t('{n} 条', { n: validSnapshots(item).length })}</span>
+          <span className="md-lib-inner">
+            <Icon name="folder" size={15} />
+            <span>{t('素材库')}</span>
+            <span className="md-lib-count">{t('{n} 条', { n: validSnapshots(item).length })}</span>
+          </span>
         </button>
       ) : null}
       {!running ? (
-        <div className="md-style-pick" role="radiogroup" aria-label={t('体裁')} style={{ borderTop: '.5px solid var(--line)', paddingTop: 10 }}>
+        <div className="md-style-pick" role="radiogroup" aria-label={t('体裁')}>
           <span>{t('体裁')}</span>
           <div className="md-format-seg">
             {FORMAT_OPTIONS.map(option => (
