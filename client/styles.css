@@ -880,4 +880,7 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-lib-card:hover .md-card-quote, .md-lib-card:hover .md-card-note p, .md-lib-card .md-card-quote:focus-visible { scrollbar-color: var(--line-strong) transparent; }
 /* 素材库：仅保留与灵感墙无法复用的差异项；全屏查看复用 .md-viewer 系（studio.jsx 用 md-lib-viewer 提升层级） */
 .md-lib-viewer { z-index: 70; }
+.md-lib-viewer .md-viewer-card { position: relative; }
+.md-lib-viewer-close { position: absolute; top: 10px; right: 10px; z-index: 2; display: inline-flex; }
+.md-lib-viewer-close .md-icon-btn { width: 28px; height: 28px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--card) 86%, transparent); backdrop-filter: blur(12px); box-shadow: var(--dsw-elevation-soft); }
 .md-lib-hint { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink4, var(--ink3)); font-size: 11px; line-height: 17px; }

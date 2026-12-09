@@ -659,6 +659,7 @@ function MaterialLibrary() {
           // 素材库全屏查看：单张图片。复用 .md-viewer 现有样式（快照无 production，只取其 image 层与文本层）
           <div className="md-viewer md-lib-viewer" onClick={() => setViewSnap(null)}>
             <div className="md-viewer-card" onClick={e => e.stopPropagation()}>
+              <span className="md-lib-viewer-close"><IconButton icon="close" label={t('关闭')} onClick={() => setViewSnap(null)} /></span>
               <div className="md-viewer-image">
                 {viewSnap.kind === 'video'
                   ? <video className="md-media" src={viewSnap.media?.src} controls autoPlay playsInline style={{ maxWidth: '100%', maxHeight: '100%' }} />
@@ -666,7 +667,6 @@ function MaterialLibrary() {
               </div>
               <footer>
                 <div className="md-viewer-text"><b>{viewSnap.title}</b><span>{fmtDate(viewSnap.mergedAt)}{t('并入')}</span></div>
-                <button type="button" className="md-btn" onClick={() => setViewSnap(null)}>{t('关闭')}</button>
               </footer>
             </div>
           </div>
