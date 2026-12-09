@@ -624,7 +624,10 @@ function MaterialLibrary() {
                       : <img className="md-media" src={src} alt={m.title} loading="lazy" draggable={false} referrerPolicy="no-referrer" onClick={e => e.stopPropagation()} />}
                   </div>
                 ) : null}
-                {m.kind === 'note' || m.kind === 'quote' ? (
+                {m.kind === 'quote' ? (
+                  // 金句卡：与灵感墙同款衬线大字（md-card-quote），收起时限高滚动，展开全文
+                  <div className={`md-card-quote md-lib-quote ${isOpen ? 'is-full' : ''}`}>{m.title}</div>
+                ) : m.kind === 'note' ? (
                   <div className="md-card-note">
                     <h3>{m.title}</h3>
                     {m.body ? <p className={isOpen ? 'is-full' : ''}>{m.body}</p> : null}
