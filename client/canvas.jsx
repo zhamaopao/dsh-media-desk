@@ -470,7 +470,7 @@ function Scatter() {
       {mergeAsk && mergeSource && mergeTargetItem ? (
         // 拦下 pointerdown 冒泡：mask 上按下拖动不能变成画布平移
         <div onPointerDown={e => e.stopPropagation()}>
-          <Dialog title={t('把《{a}》并进《{b}》？', { a: mergeSource.title, b: mergeTargetItem.title })} onClose={() => setMergeAsk(null)}>
+          <Dialog title={t('是否合并？')} onClose={() => setMergeAsk(null)}>
             <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>
               {t('合并后《{a}》收进《{b}》的素材库，随时可拆出。', { a: mergeSource.title, b: mergeTargetItem.title })}
             </p>

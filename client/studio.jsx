@@ -586,15 +586,17 @@ function MaterialLibrary() {
   const [expanded, setExpanded] = React.useState(null)
   const [hoverId, setHoverId] = React.useState(null)
   const [viewSnap, setViewSnap] = React.useState(null)
+  const [removeAsk, setRemoveAsk] = React.useState(null)
   // 条目被删/撤销掉时自动关闭；换条目时收起预览
   React.useEffect(() => { if (library && !item) setDesk({ library: null }) }, [library, item])
   React.useEffect(() => setExpanded(null), [library?.itemId])
   // 拆空了就没有可看的内容，自动收掉
   React.useEffect(() => { if (library && item && snapshots.length === 0) setDesk({ library: null }) }, [library, item, snapshots.length])
   if (!library || !item) return null
-  // 关闭分层：预览开着先收预览，收掉后再走关闭。Esc/遮罩/✕ 都汇到 Dialog 的 onClose，一处管齐。
+  // 关闭分层：预览开着先收预览，再收移除确认，然后收展开，最后关弹窗。Esc/遮罩/✕ 都汇到 Dialog 的 onClose，一处管齐。
   const close = () => {
     if (viewSnap) { setViewSnap(null); return }
+    if (removeAsk) { setRemoveAsk(null); return }
     if (expanded) { setExpanded(null); return }
     setDesk({ library: null })
   }
@@ -622,20 +624,8 @@ function MaterialLibrary() {
                   <span className="md-lib-out-icon" title={running ? undefined : t('拆出')} aria-label={t('拆出')}>
                     <IconButton icon="trash" label={t('拆出')} disabled={running} onClick={(event) => {
                       event.stopPropagation()
-                      // 是=释放回画布（unmerge），否=彻底删除（unmerge+delete_item）——两按钮一步选完，无 checkbox（T01 用户追加，2026-12-09）
-                      setDesk({ dialog: {
-                        title: t('把《{title}》从素材库移除？', { title: m.title.slice(0, 20) }),
-                        fields: [
-                          { name: 'warn', label: t('移除后释放为独立灵感回到画布，还是彻底删除？'), type: 'hidden' },
-                        ],
-                        submitLabel: t('释放为灵感'),
-                        onDelete: () => {
-                          dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: m.id }, { op: 'delete_item', id: m.id }], { label: t('删除灵感《{title}》', { title: m.title.slice(0, 10) }) })
-                        },
-                        onSubmit: () => {
-                          dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: m.id }], { label: t('释放灵感') })
-                        },
-                      } })
+                      // 释放=仅拆回画布（unmerge）；删除=彻底丢弃（unmerge+delete_item）——Dialog 自渲染两按钮，无取消钮，× 即取消（T01 用户追加，2026-12-09）
+                      setRemoveAsk(m)
                     }} />
                   </span>
                 </div>
@@ -682,6 +672,23 @@ function MaterialLibrary() {
               </footer>
             </div>
           </div>
+        ) : null}
+        {removeAsk ? (
+          // 移除确认：Dialog 裸渲染两按钮并排（释放/删除），无「取消」钮——右上 × 与遮罩即取消
+          <Dialog title={t('把《{title}》从素材库移除？', { title: removeAsk.title.slice(0, 20) })} onClose={() => setRemoveAsk(null)} width={400}>
+            <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>{t('移除后释放为独立灵感回到画布，还是彻底删除？')}</p>
+            <div className="md-form-foot" style={{ marginTop: 0 }}>
+              <button type="button" className="md-btn is-danger" onClick={() => {
+                dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: removeAsk.id }, { op: 'delete_item', id: removeAsk.id }], { label: t('删除灵感《{title}》', { title: removeAsk.title.slice(0, 10) }) })
+                setRemoveAsk(null)
+              }}>{t('删除')}</button>
+              <span style={{ flex: 1 }} />
+              <button type="button" className="md-btn is-primary" onClick={() => {
+                dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: removeAsk.id }], { label: t('释放灵感') })
+                setRemoveAsk(null)
+              }}>{t('释放为灵感')}</button>
+            </div>
+          </Dialog>
         ) : null}
       </div>
     </Dialog>

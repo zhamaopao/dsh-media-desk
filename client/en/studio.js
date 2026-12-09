@@ -211,6 +211,8 @@ export const STUDIO = {
   '把《{title}》从素材库移除？': 'Remove “{title}” from the library?',
   '移除后释放为独立灵感回到画布，还是彻底删除？': 'Release it back to the canvas as a standalone idea, or delete it for good?',
   '释放为灵感': 'Release as idea',
+  '是否合并？': 'Merge?',
+  '合并后《{a}》收进《{b}》的素材库，随时可拆出。': 'After merging, “{a}” moves into “{b}”’s library — unmerge any time.',
   '删除灵感《{title}》': 'Delete idea “{title}”',
   '点卡片展开原文全文预览（只读）；「拆出」→ 该灵感回到画布；Esc 关闭': 'Click a card to preview the full text (read-only). The trash button unmerges that idea back to the canvas. Esc closes.',
   '点卡片展开原文全文预览（只读）；视频悬浮播放、图片点击全屏查看；垃圾桶 → 从素材库移除（可勾选释放回画布）；Esc 关闭': 'Click a card to preview the full text (read-only). Videos play on hover; images click to view fullscreen. The trash button removes an idea from the library (optionally release it back to the canvas). Esc closes.',
