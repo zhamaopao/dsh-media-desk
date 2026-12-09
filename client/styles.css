@@ -865,4 +865,5 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-lib-card { position: relative; cursor: pointer; }
 .md-lib-meta { position: absolute; top: 12px; right: 12px; z-index: 1; padding: 1px 8px; border-radius: 999px; corner-shape: round; background: rgba(0,0,0,.45); color: var(--ink2); font-size: 10px; }
 .md-lib-card .md-card-note p.is-full { display: block; -webkit-line-clamp: unset; max-height: none; }
+.md-lib-out { margin-left: auto; height: 22px; padding: 0 8px; }
 .md-lib-hint { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink4, var(--ink3)); font-size: 11px; line-height: 17px; }

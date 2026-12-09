@@ -574,22 +574,14 @@ function MaterialLibrary() {
   // 条目被删/撤销掉时自动关闭；换条目时收起预览
   React.useEffect(() => { if (library && !item) setDesk({ library: null }) }, [library, item])
   React.useEffect(() => setExpanded(null), [library?.itemId])
+  // 拆空了就没有可看的内容，自动收掉
+  React.useEffect(() => { if (library && item && snapshots.length === 0) setDesk({ library: null }) }, [library, item, snapshots.length])
   if (!library || !item) return null
-  // Esc 分层：预览开着先收预览。Dialog 的捕获监听注册在先，stopPropagation 拦不住同一 target 上
-  // 已注册的它，必须用 stopImmediatePropagation 才能挡住，收掉预览后再按 Esc 才走 Dialog 关闭。
-  React.useEffect(() => {
-    if (!expanded) return undefined
-    const onKey = (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        setExpanded(null)
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [expanded])
-  const close = () => setDesk({ library: null })
+  // 关闭分层：预览开着先收预览，收掉后再走关闭。Esc/遮罩/✕ 都汇到 Dialog 的 onClose，一处管齐。
+  const close = () => {
+    if (expanded) { setExpanded(null); return }
+    setDesk({ library: null })
+  }
   const host = (url) => {
     try { return new URL(url).hostname.replace(/^www\./, '') } catch { return null }
   }
@@ -625,9 +617,8 @@ function MaterialLibrary() {
                   <span className="md-card-source">{m.kind === 'web' && m.url ? host(m.url) : m.source || t(KIND_LABEL[m.kind] ?? '笔记')}</span>
                   <button
                     type="button"
-                    className="md-btn is-small"
+                    className="md-btn is-small md-lib-out"
                     disabled={running}
-                    style={{ marginLeft: 'auto', height: 22, padding: '0 8px' }}
                     onClick={(event) => {
                       event.stopPropagation()
                       dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: m.id }], { label: t('拆出灵感') })
@@ -638,7 +629,7 @@ function MaterialLibrary() {
             )
           })}
         </div>
-        <p className="md-lib-hint">{t('点卡片展开原文全文预览（只读）；「拆出」→ 该灵感回画布原位；Esc 关闭')}</p>
+        <p className="md-lib-hint">{t('点卡片展开原文全文预览（只读）；「拆出」→ 该灵感回到画布；Esc 关闭')}</p>
       </div>
     </Dialog>
   )
