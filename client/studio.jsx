@@ -255,8 +255,23 @@ function HeroTile({ item, live, onView }) {
         {done ? <IconButton icon="refresh" label={t('重新成稿')} onClick={again} /> : null}
         <IconButton icon="gear" label={t('设置')} onClick={() => setDesk({ settingsOpen: true })} />
         <IconButton icon="trash" label={t('删除这条灵感')} onClick={() => {
-          dispatchOps([{ op: 'delete_item', id: item.id }], { label: t('删除《{title}》', { title: item.title.slice(0, 10) }) })
-          closeItem()
+          // 会连带丢失已合并快照时先确认；普通条目保持无确认直删
+          const snapshots = validSnapshots(item)
+          if (!snapshots.length) {
+            dispatchOps([{ op: 'delete_item', id: item.id }], { label: t('删除《{title}》', { title: item.title.slice(0, 10) }) })
+            closeItem()
+            return
+          }
+          setDesk({ dialog: {
+            title: t('删除《{title}》？', { title: item.title.slice(0, 20) }),
+            // FormDialog 没有 note/danger props，hidden 字段渲染为 md-muted 文本，警告走这条现有通道
+            fields: [{ name: 'warn', label: t('其中含 {n} 条已合并灵感，删除后它们一并消失，不可恢复。', { n: snapshots.length }), type: 'hidden' }],
+            submitLabel: t('删除'),
+            onSubmit: () => {
+              dispatchOps([{ op: 'delete_item', id: item.id }], { label: t('删除《{title}》', { title: item.title.slice(0, 10) }) })
+              closeItem()
+            },
+          } })
         }} />
       </div>
     </section>
