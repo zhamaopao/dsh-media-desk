@@ -2,6 +2,7 @@
 import React from 'react'
 import { ChatPanel } from './chat.jsx'
 import { downloadCover } from './cover.js'
+import { Media } from './card.jsx'
 import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveProduced, setDesk, toast, useDesk, watchProduction } from './desk.js'
 import { plural, t } from './i18n.js'
 import { Dialog, Icon, IconButton } from './ui.jsx'
@@ -626,11 +627,9 @@ function MaterialLibrary() {
                   </span>
                 </div>
                 {previewable && src ? (
-                  <div className="md-card-media" onClick={e => { if (m.kind === 'image') { e.stopPropagation(); setViewSnap(m) } }}>
-                    {/* 视频悬浮播放（与灵感墙 Card 同款交互）；图片点击进全屏查看 */}
-                    {m.kind === 'video'
-                      ? <video className="md-media" src={src} autoPlay={hoverId === m.id} muted loop playsInline preload="metadata" onPlay={e => e.currentTarget.play().catch(() => {})} onPause={e => { e.currentTarget.pause(); e.currentTarget.currentTime = 0 }} onClick={e => e.stopPropagation()} />
-                      : <img className="md-media" src={src} alt={m.title} loading="lazy" draggable={false} referrerPolicy="no-referrer" />}
+                  // 媒体区直接复用灵感墙的 Media 组件（视频悬浮播放/断链兜底/宽高比内置）——快照字段与 item.media 同形
+                  <div className="md-card-media" onClick={e => { e.stopPropagation(); setViewSnap(m) }}>
+                    <Media item={m} autoPlay={hoverId === m.id} />
                     {m.kind === 'video' ? <span className="md-card-play"><Icon name="play" size={12} fill /></span> : null}
                   </div>
                 ) : null}
@@ -660,7 +659,11 @@ function MaterialLibrary() {
           // 素材库全屏查看：单张图片。复用 .md-viewer 现有样式（快照无 production，只取其 image 层与文本层）
           <div className="md-viewer md-lib-viewer" onClick={() => setViewSnap(null)}>
             <div className="md-viewer-card" onClick={e => e.stopPropagation()}>
-              <div className="md-viewer-image"><img src={viewSnap.media?.src} alt={viewSnap.title} referrerPolicy="no-referrer" /></div>
+              <div className="md-viewer-image">
+                {viewSnap.kind === 'video'
+                  ? <video className="md-media" src={viewSnap.media?.src} controls autoPlay playsInline style={{ maxWidth: '100%', maxHeight: '100%' }} />
+                  : <img src={viewSnap.media?.src} alt={viewSnap.title} referrerPolicy="no-referrer" />}
+              </div>
               <footer>
                 <div className="md-viewer-text"><b>{viewSnap.title}</b><span>{fmtDate(viewSnap.mergedAt)}{t('并入')}</span></div>
                 <button type="button" className="md-btn" onClick={() => setViewSnap(null)}>{t('关闭')}</button>
