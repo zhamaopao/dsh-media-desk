@@ -130,7 +130,7 @@ function IdeaCard({ item, live, settings }) {
         </button>
       ) : null}
       {!running ? (
-        <div className="md-style-pick" role="radiogroup" aria-label={t('体裁')}>
+        <div className="md-style-pick" role="radiogroup" aria-label={t('体裁')} style={{ borderTop: '.5px solid var(--line)', paddingTop: 10 }}>
           <span>{t('体裁')}</span>
           <div className="md-format-seg">
             {FORMAT_OPTIONS.map(option => (
