@@ -857,19 +857,23 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-dock .md-model-alert { margin: 0 18px 8px; }
 
 /* —— T01 素材库 —— */
+.md-dialog-mask:has(.md-lib) { align-items: stretch; padding: 4vh 8px; }
+.md-dialog:has(.md-lib) { width: 65vw; height: 92vh; display: flex; flex-direction: column; }
+.md-lib { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .md-lib-btn { display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 10px; padding: 8px 12px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--hover); color: var(--ink); font-size: 13px; cursor: pointer; }
-.md-lib-btn:disabled { opacity: .55; cursor: default; }
 .md-lib-count { padding: 1px 9px; border-radius: 999px; corner-shape: round; background: color-mix(in srgb, #e8c268 16%, transparent); color: #e8c268; font-size: 11px; font-weight: 600; }
-.md-lib-sub { margin: 0 0 10px; color: var(--ink3); font-size: 12.5px; line-height: 19px; }
-.md-lib-wall { columns: 236px; column-gap: 16px; max-width: 100%; margin: 0; }
-.md-lib-card { position: relative; cursor: pointer; }
+.md-lib-sub { margin: 0 0 10px; color: var(--ink3); font-size: 12.5px; line-height: 19px; flex: none; }
+.md-lib-wall { columns: 200px; column-gap: 12px; max-width: 100%; margin: 0; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px 2px 8px; }
+.md-lib-card { position: relative; cursor: pointer; font-size: 0.92em; }
 .md-lib-top { position: absolute; top: 8px; right: 8px; z-index: 2; }
 .md-lib-top .md-icon-btn { width: 26px; height: 26px; background: color-mix(in srgb, var(--card) 86%, transparent); backdrop-filter: blur(12px); box-shadow: var(--dsw-elevation-soft); }
 .md-lib-top .md-icon-btn:hover:not(:disabled) { transform: scale(1.1); background: var(--card); }
 .md-lib-meta { position: absolute; top: 12px; right: 12px; z-index: 1; padding: 1px 8px; border-radius: 999px; corner-shape: round; background: rgba(0,0,0,.45); color: var(--ink2); font-size: 10px; }
-.md-lib-card .md-card-note p.is-full { display: block; -webkit-line-clamp: unset; max-height: none; }
-.md-lib-quote { max-height: 420px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-right: 14px; }
-.md-lib-quote.is-full { max-height: none; overflow-y: visible; }
-.md-lib-out { margin-left: auto; height: 22px; padding: 0 8px; }
-.md-lib-when { margin-left: auto; white-space: nowrap; }
-.md-lib-hint { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink4, var(--ink3)); font-size: 11px; line-height: 17px; }
+.md-lib-card .md-card-quote { font-size: 16px; line-height: 25px; padding: 16px 16px 6px; max-height: 300px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.md-lib-card .md-card-quote.is-full { max-height: none; overflow-y: visible; }
+.md-lib-card .md-card-note { padding: 14px 14px 2px; }
+.md-lib-card .md-card-note h3 { font-size: 13px; line-height: 19px; }
+.md-lib-card .md-card-note p { font-size: 11.5px; line-height: 18px; max-height: 180px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; display: block; -webkit-line-clamp: unset; }
+.md-lib-card .md-card-note p.is-full { max-height: none; overflow-y: visible; }
+.md-lib-card .md-card-foot { padding: 8px 12px 10px; font-size: 11px; min-height: 30px; }
+.md-lib-hint { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink4, var(--ink3)); font-size: 11px; line-height: 17px; flex: none; }

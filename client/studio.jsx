@@ -626,7 +626,7 @@ function MaterialLibrary() {
                 ) : null}
                 {m.kind === 'quote' ? (
                   // 金句卡：与灵感墙同款衬线大字（md-card-quote），收起时限高滚动，展开全文
-                  <div className={`md-card-quote md-lib-quote ${isOpen ? 'is-full' : ''}`}>{m.title}</div>
+                  <div className={`md-card-quote ${isOpen ? 'is-full' : ''}`}>{m.title}</div>
                 ) : m.kind === 'note' ? (
                   <div className="md-card-note">
                     <h3>{m.title}</h3>
