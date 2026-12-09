@@ -586,7 +586,7 @@ function MaterialLibrary() {
   const library = useDesk(s => s.library)
   const running = useDesk(s => s.state?.items.find(i => i.id === s.library?.itemId)?.production?.status === 'running')
   const item = useDesk(s => s.state?.items.find(i => i.id === s.library?.itemId))
-  const snapshots = React.useMemo(() => validSnapshots(item), [item])
+  const snapshots = React.useMemo(() => validSnapshots(item).slice().sort((a, b) => String(a.mergedAt).localeCompare(String(b.mergedAt))), [item])
   const [expanded, setExpanded] = React.useState(null)
   const [hoverId, setHoverId] = React.useState(null)
   const [viewSnap, setViewSnap] = React.useState(null)
