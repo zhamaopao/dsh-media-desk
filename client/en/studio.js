@@ -204,7 +204,7 @@ export const STUDIO = {
   '并入': 'merged',
   '拆出': 'Unmerge',
   '拆出灵感': 'Unmerge idea',
-  '点卡片展开原文全文预览（只读）；「拆出」→ 该灵感回画布原位；Esc 关闭': 'Click a card to preview the full text (read-only). “Unmerge” puts the idea back on the canvas where it was. Esc closes.',
+  '点卡片展开原文全文预览（只读）；「拆出」→ 该灵感回到画布；Esc 关闭': 'Click a card to preview the full text (read-only). “Unmerge” returns the idea to the canvas. Esc closes.',
   '合并灵感': 'Merge ideas',
   '把《{a}》并进《{b}》？': 'Merge “{a}” into “{b}”?',
   '《{b}》成稿时会一起参考《{a}》的内容。合并后《{a}》从画布收进《{b}》，随时可以在《{b}》的素材库里拆出来。': 'When “{b}” is drafted, “{a}” is used as reference too. After merging, “{a}” leaves the canvas and moves into “{b}” — you can unmerge it any time from “{b}”’s library.',
