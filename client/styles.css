@@ -861,7 +861,7 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-lib-btn:disabled { opacity: .55; cursor: default; }
 .md-lib-count { padding: 1px 9px; border-radius: 999px; corner-shape: round; background: color-mix(in srgb, #e8c268 16%, transparent); color: #e8c268; font-size: 11px; font-weight: 600; }
 .md-lib-sub { margin: 0 0 10px; color: var(--ink3); font-size: 12.5px; line-height: 19px; }
-.md-lib-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 4px; max-height: 52vh; overflow: auto; padding: 4px 2px 8px; }
+.md-lib-wall { columns: 236px; column-gap: 16px; max-width: 100%; margin: 0; }
 .md-lib-card { position: relative; cursor: pointer; }
 .md-lib-top { position: absolute; top: 8px; right: 8px; z-index: 2; }
 .md-lib-top .md-icon-btn { width: 26px; height: 26px; background: color-mix(in srgb, var(--card) 86%, transparent); backdrop-filter: blur(12px); box-shadow: var(--dsw-elevation-soft); }

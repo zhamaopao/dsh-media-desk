@@ -601,13 +601,14 @@ function MaterialLibrary() {
     <Dialog title={t('素材库')} onClose={close} width={720}>
       <div className="md-lib">
         <p className="md-lib-sub">{t('《{title}》已合并的灵感 · {n} 条', { title: item.title, n: snapshots.length })}</p>
-        <div className="md-lib-grid">
+        <div className="md-wall md-lib-wall">
           {snapshots.map((m) => {
             const isOpen = expanded === m.id
             const src = m.media?.src
             const previewable = m.kind === 'image' || m.kind === 'video'
             return (
-              <article key={m.id} className={`md-card kind-${m.kind ?? 'note'} md-lib-card ${isOpen ? 'is-open' : ''}`} onClick={() => setExpanded(open => (open === m.id ? null : m.id))}>
+              <div key={m.id} className="md-wall-cell">
+              <article className={`md-card kind-${m.kind ?? 'note'} md-lib-card ${isOpen ? 'is-open' : ''}`} onClick={() => setExpanded(open => (open === m.id ? null : m.id))}>
                 <div className="md-lib-top">
                   <span className="md-lib-out-icon" title={running ? undefined : t('拆出')} aria-label={t('拆出')}>
                     <IconButton icon="trash" label={t('拆出')} disabled={running} onClick={(event) => {
@@ -640,6 +641,7 @@ function MaterialLibrary() {
                   <span className="md-lib-when">{fmtDate(m.mergedAt)}{t('并入')}</span>
                 </footer>
               </article>
+              </div>
             )
           })}
         </div>
