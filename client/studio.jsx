@@ -484,6 +484,7 @@ function Sheet({ item, live }) {
   const settings = useDesk(s => s.settings)
   const [open, setOpen] = React.useState(null)
   const [viewing, setViewing] = React.useState(null)
+  const [deleteAsk, setDeleteAsk] = React.useState(null) // { item, snapshots }
   const bento = React.useRef(null)
   const tiles = React.useRef({})
   const articleRef = React.useRef(null)
@@ -552,6 +553,29 @@ function Sheet({ item, live }) {
         </section>
       </div>
       {viewing ? <Viewer item={item} target={viewing} onChange={setViewing} onClose={() => setViewing(null)} /> : null}
+      {deleteAsk ? (
+        // 删除主灵感确认（与素材库移除确认同款）：Dialog 裸渲染两按钮，无「取消」钮，右上 × 即取消
+        <Dialog title={t('是否删除？')} onClose={() => setDeleteAsk(null)} width={400}>
+          <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>{t('《{title}》与其素材库的 {n} 条已合并灵感将一并删除：删除前先把它们释放回画布，还是一并删除？', { title: deleteAsk.item.title.slice(0, 16), n: deleteAsk.snapshots.length })}</p>
+          <div className="md-form-foot" style={{ marginTop: 0 }}>
+            <span style={{ flex: 1 }} />
+            <button type="button" className="md-btn is-danger" onClick={() => {
+              dispatchOps([{ op: 'delete_item', id: deleteAsk.item.id }], { label: t('删除《{title}》', { title: deleteAsk.item.title.slice(0, 10) }) })
+              setDeleteAsk(null)
+              closeItem()
+            }}>{t('删除')}</button>
+            <button type="button" className="md-btn is-primary" onClick={() => {
+              // 先逐张拆出（快照回画布），再删主条目——同一批 ops，一次撤销可整体还原
+              dispatchOps([
+                ...deleteAsk.snapshots.map(m => ({ op: 'unmerge', id: deleteAsk.item.id, snapshotId: m.id })),
+                { op: 'delete_item', id: deleteAsk.item.id },
+              ], { label: t('释放并删除《{title}》', { title: deleteAsk.item.title.slice(0, 10) }) })
+              setDeleteAsk(null)
+              closeItem()
+            }}>{t('释放为灵感')}</button>
+          </div>
+        </Dialog>
+      ) : null}
     </div>
   )
 }
@@ -727,7 +751,6 @@ export function Studio() {
   const settings = useDesk(s => s.settings)
   const chatOpen = useDesk(s => s.studioDock)
   const ref = React.useRef(null)
-  const [deleteAsk, setDeleteAsk] = React.useState(null) // { item, snapshots }
   const production = item?.production
   const running = production?.status === 'running'
   const watching = running || [production?.cover, ...(production?.images ?? []), ...(production?.shots ?? [])].some(isBusy)
@@ -786,29 +809,6 @@ export function Studio() {
       <button type="button" className="md-chat-toggle" aria-label={t('打开对话')} onClick={() => setDesk(s => ({ studioDock: !s.studioDock }))}><Icon name="chat" size={16} /></button>
       <Sheet key={item.id} item={item} live={live} />
       <MaterialLibrary />
-      {deleteAsk ? (
-        // 删除主灵感确认（与素材库移除确认同款）：Dialog 裸渲染两按钮，无「取消」钮，右上 × 即取消
-        <Dialog title={t('是否删除？')} onClose={() => setDeleteAsk(null)} width={400}>
-          <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>{t('《{title}》与其素材库的 {n} 条已合并灵感将一并删除：删除前先把它们释放回画布，还是一并删除？', { title: deleteAsk.item.title.slice(0, 16), n: deleteAsk.snapshots.length })}</p>
-          <div className="md-form-foot" style={{ marginTop: 0 }}>
-            <span style={{ flex: 1 }} />
-            <button type="button" className="md-btn is-danger" onClick={() => {
-              dispatchOps([{ op: 'delete_item', id: deleteAsk.item.id }], { label: t('删除《{title}》', { title: deleteAsk.item.title.slice(0, 10) }) })
-              setDeleteAsk(null)
-              closeItem()
-            }}>{t('删除')}</button>
-            <button type="button" className="md-btn is-primary" onClick={() => {
-              // 先逐张拆出（快照回画布），再删主条目——同一批 ops，一次撤销可整体还原
-              dispatchOps([
-                ...deleteAsk.snapshots.map(m => ({ op: 'unmerge', id: deleteAsk.item.id, snapshotId: m.id })),
-                { op: 'delete_item', id: deleteAsk.item.id },
-              ], { label: t('释放并删除《{title}》', { title: deleteAsk.item.title.slice(0, 10) }) })
-              setDeleteAsk(null)
-              closeItem()
-            }}>{t('释放为灵感')}</button>
-          </div>
-        </Dialog>
-      ) : null}
     </div>
   )
 }
