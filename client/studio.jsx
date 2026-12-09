@@ -616,7 +616,6 @@ function MaterialLibrary() {
                     }} />
                   </span>
                 </div>
-                <span className="md-lib-meta">{fmtDate(m.mergedAt)}{t('并入')}</span>
                 {previewable && src ? (
                   <div className="md-card-media">
                     {m.kind === 'video'
