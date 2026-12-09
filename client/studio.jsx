@@ -106,7 +106,7 @@ const FORMAT_OPTIONS = [
 ]
 
 /** 对话栏顶部：这条灵感，以及唯一的入口。 */
-function IdeaCard({ item, live, settings }) {
+function IdeaCard({ item, live, settings, onDeleteAsk }) {
   const production = item.production
   const running = production?.status === 'running'
   const styles = useDesk(s => s.state.styles ?? [])
@@ -260,35 +260,14 @@ function HeroTile({ item, live, onView }) {
         {done ? <IconButton icon="refresh" label={t('重新成稿')} onClick={again} /> : null}
         <IconButton icon="gear" label={t('设置')} onClick={() => setDesk({ settingsOpen: true })} />
         <IconButton icon="trash" label={t('删除这条灵感')} onClick={() => {
-          // 会连带丢失已合并快照时先确认；普通条目保持无确认直删
+          // 会连带丢失已合并快照时先确认（与素材库移除确认同款交互）；普通条目保持无确认直删
           const snapshots = validSnapshots(item)
           if (!snapshots.length) {
             dispatchOps([{ op: 'delete_item', id: item.id }], { label: t('删除《{title}》', { title: item.title.slice(0, 10) }) })
             closeItem()
             return
           }
-          setDesk({ dialog: {
-            title: t('删除《{title}》？', { title: item.title.slice(0, 20) }),
-            // FormDialog 没有 note/danger props，hidden 字段渲染为 md-muted 文本，警告走这条现有通道
-            fields: [
-              { name: 'warn', label: t('其中含 {n} 条已合并灵感，删除后它们一并消失，不可恢复。', { n: snapshots.length }), type: 'hidden' },
-              // 释放：删除前把全部快照拆回画布（T01 用户追加，2026-12-09）
-              { name: 'release', label: t('先释放已合并的灵感（拆回画布，不删除它们）'), type: 'checkbox' },
-            ],
-            submitLabel: t('删除'),
-            onSubmit: (values) => {
-              if (values.release) {
-                // 先逐张拆出（快照回画布），再删主条目——同一批 ops，一次撤销可整体还原
-                dispatchOps([
-                  ...snapshots.map(m => ({ op: 'unmerge', id: item.id, snapshotId: m.id })),
-                  { op: 'delete_item', id: item.id },
-                ], { label: t('释放并删除《{title}》', { title: item.title.slice(0, 10) }) })
-              } else {
-                dispatchOps([{ op: 'delete_item', id: item.id }], { label: t('删除《{title}》', { title: item.title.slice(0, 10) }) })
-              }
-              closeItem()
-            },
-          } })
+          onDeleteAsk(item, snapshots)
         }} />
       </div>
     </section>
@@ -748,6 +727,7 @@ export function Studio() {
   const settings = useDesk(s => s.settings)
   const chatOpen = useDesk(s => s.studioDock)
   const ref = React.useRef(null)
+  const [deleteAsk, setDeleteAsk] = React.useState(null) // { item, snapshots }
   const production = item?.production
   const running = production?.status === 'running'
   const watching = running || [production?.cover, ...(production?.images ?? []), ...(production?.shots ?? [])].some(isBusy)
@@ -796,7 +776,7 @@ export function Studio() {
               <h2>{t('成稿')}</h2>
             </>
           )}
-          top={<IdeaCard item={item} live={live} settings={settings} />}
+          top={<IdeaCard item={item} live={live} settings={settings} onDeleteAsk={(it, snaps) => setDeleteAsk({ item: it, snapshots: snaps })} />}
           suggestions={production?.status === 'done' ? DONE_SUGGESTIONS.map(row => t(row)) : []}
           placeholder={running ? t('正在成稿，马上就好') : production?.status === 'done' ? t('想怎么改，直接说') : t('补充点想法，或者直接说要什么')}
           disabled={running}
@@ -806,6 +786,29 @@ export function Studio() {
       <button type="button" className="md-chat-toggle" aria-label={t('打开对话')} onClick={() => setDesk(s => ({ studioDock: !s.studioDock }))}><Icon name="chat" size={16} /></button>
       <Sheet key={item.id} item={item} live={live} />
       <MaterialLibrary />
+      {deleteAsk ? (
+        // 删除主灵感确认（与素材库移除确认同款）：Dialog 裸渲染两按钮，无「取消」钮，右上 × 即取消
+        <Dialog title={t('是否删除？')} onClose={() => setDeleteAsk(null)} width={400}>
+          <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>{t('《{title}》与其素材库的 {n} 条已合并灵感将一并删除：删除前先把它们释放回画布，还是一并删除？', { title: deleteAsk.item.title.slice(0, 16), n: deleteAsk.snapshots.length })}</p>
+          <div className="md-form-foot" style={{ marginTop: 0 }}>
+            <span style={{ flex: 1 }} />
+            <button type="button" className="md-btn is-danger" onClick={() => {
+              dispatchOps([{ op: 'delete_item', id: deleteAsk.item.id }], { label: t('删除《{title}》', { title: deleteAsk.item.title.slice(0, 10) }) })
+              setDeleteAsk(null)
+              closeItem()
+            }}>{t('删除')}</button>
+            <button type="button" className="md-btn is-primary" onClick={() => {
+              // 先逐张拆出（快照回画布），再删主条目——同一批 ops，一次撤销可整体还原
+              dispatchOps([
+                ...deleteAsk.snapshots.map(m => ({ op: 'unmerge', id: deleteAsk.item.id, snapshotId: m.id })),
+                { op: 'delete_item', id: deleteAsk.item.id },
+              ], { label: t('释放并删除《{title}》', { title: deleteAsk.item.title.slice(0, 10) }) })
+              setDeleteAsk(null)
+              closeItem()
+            }}>{t('释放为灵感')}</button>
+          </div>
+        </Dialog>
+      ) : null}
     </div>
   )
 }

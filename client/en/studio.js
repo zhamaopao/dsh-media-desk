@@ -221,6 +221,8 @@ export const STUDIO = {
   '点卡片展开原文全文预览（只读）；视频悬浮播放、图片点击全屏查看；垃圾桶 → 从素材库移除（可勾选释放回画布）；Esc 关闭': 'Click a card to preview the full text (read-only). Videos play on hover; images click to view fullscreen. The trash button removes an idea from the library (optionally release it back to the canvas). Esc closes.',
   '先释放已合并的灵感（拆回画布，不删除它们）': 'Release merged ideas first (unmerge them back to the canvas instead of deleting)',
   '释放并删除《{title}》': 'Release and delete “{title}”',
+  '是否删除？': 'Delete?',
+  '《{title}》与其素材库的 {n} 条已合并灵感将一并删除：删除前先把它们释放回画布，还是一并删除？': '“{title}” and its {n} merged ideas will be deleted together: release them back to the canvas first, or delete them all?',
   '合并灵感': 'Merge ideas',
   '把《{a}》并进《{b}》？': 'Merge “{a}” into “{b}”?',
   '合并后《{a}》收进《{b}》的素材库，随时可拆出。': 'After merging, “{a}” moves into “{b}”’s library — unmerge any time.',
