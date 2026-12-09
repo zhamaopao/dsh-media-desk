@@ -210,6 +210,7 @@ export const STUDIO = {
   '释放为独立灵感（回到画布，不删除内容）': 'Release as a standalone idea (back to the canvas, content is kept)',
   '删除灵感《{title}》': 'Delete idea “{title}”',
   '点卡片展开原文全文预览（只读）；「拆出」→ 该灵感回到画布；Esc 关闭': 'Click a card to preview the full text (read-only). The trash button unmerges that idea back to the canvas. Esc closes.',
+  '点卡片展开原文全文预览（只读）；视频悬浮播放、图片点击全屏查看；垃圾桶 → 从素材库移除（可勾选释放回画布）；Esc 关闭': 'Click a card to preview the full text (read-only). Videos play on hover; images click to view fullscreen. The trash button removes an idea from the library (optionally release it back to the canvas). Esc closes.',
   '先释放已合并的灵感（拆回画布，不删除它们）': 'Release merged ideas first (unmerge them back to the canvas instead of deleting)',
   '释放并删除《{title}》': 'Release and delete “{title}”',
   '合并灵感': 'Merge ideas',
