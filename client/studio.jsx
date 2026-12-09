@@ -611,6 +611,46 @@ function MaterialLibrary() {
     <Dialog title={t('素材库')} onClose={close} width="min(65vw, 1400px)">
       <div className="md-lib md-lib-wide">
         <div className="md-wall md-lib-wall">
+          {/* 主灵感（原素材）固定墙首；并入快照按 mergedAt 升序跟随 */}
+          {(() => {
+            const self = item
+            const isOpen = expanded === self.id
+            const src = self.media?.src
+            const previewable = self.kind === 'image' || self.kind === 'video'
+            return (
+              <div className="md-wall-cell">
+              <article
+                className={`md-card kind-${self.kind ?? 'note'} md-lib-card is-main ${isOpen ? 'is-open' : ''}`}
+                data-main-label={t('主灵感')}
+                onPointerEnter={() => setHoverId(self.id)}
+                onPointerLeave={() => setHoverId(null)}
+                onClick={() => setExpanded(open => (open === self.id ? null : self.id))}
+              >
+                {previewable && src ? (
+                  <div className="md-card-media" onClick={e => { e.stopPropagation(); setViewSnap(self) }}>
+                    <Media item={self} autoPlay={hoverId === self.id} />
+                    {self.kind === 'video' ? <span className="md-card-play"><Icon name="play" size={12} fill /></span> : null}
+                  </div>
+                ) : null}
+                {self.kind === 'quote' ? (
+                  <div className={`md-card-quote md-lib-quote ${isOpen ? 'is-full' : ''}`}>{self.title}</div>
+                ) : self.kind === 'note' ? (
+                  <div className="md-card-note">
+                    <h3>{self.title}</h3>
+                    {self.body ? <p className={isOpen ? 'is-full' : ''}>{self.body}</p> : null}
+                  </div>
+                ) : (
+                  <div className="md-card-caption"><h3>{self.title}</h3></div>
+                )}
+                <footer className="md-card-foot">
+                  <span className={`md-dot status-${self.status ?? 'idea'}`} />
+                  <span className="md-card-source">{self.kind === 'web' && self.url ? host(self.url) : self.source || t(KIND_LABEL[self.kind] ?? '笔记')}</span>
+                  <span className="md-lib-when">{t('主灵感')}</span>
+                </footer>
+              </article>
+              </div>
+            )
+          })()}
           {snapshots.map((m) => {
             const isOpen = expanded === m.id
             const src = m.media?.src
@@ -659,46 +699,6 @@ function MaterialLibrary() {
               </div>
             )
           })}
-          {/* 主灵感自己放墙尾：同款卡片，无垃圾桶、无并入时间，footer 标「主灵感」 */}
-          {(() => {
-            const self = item
-            const isOpen = expanded === self.id
-            const src = self.media?.src
-            const previewable = self.kind === 'image' || self.kind === 'video'
-            return (
-              <div className="md-wall-cell">
-              <article
-                className={`md-card kind-${self.kind ?? 'note'} md-lib-card is-main ${isOpen ? 'is-open' : ''}`}
-                data-main-label={t('主灵感')}
-                onPointerEnter={() => setHoverId(self.id)}
-                onPointerLeave={() => setHoverId(null)}
-                onClick={() => setExpanded(open => (open === self.id ? null : self.id))}
-              >
-                {previewable && src ? (
-                  <div className="md-card-media" onClick={e => { e.stopPropagation(); setViewSnap(self) }}>
-                    <Media item={self} autoPlay={hoverId === self.id} />
-                    {self.kind === 'video' ? <span className="md-card-play"><Icon name="play" size={12} fill /></span> : null}
-                  </div>
-                ) : null}
-                {self.kind === 'quote' ? (
-                  <div className={`md-card-quote md-lib-quote ${isOpen ? 'is-full' : ''}`}>{self.title}</div>
-                ) : self.kind === 'note' ? (
-                  <div className="md-card-note">
-                    <h3>{self.title}</h3>
-                    {self.body ? <p className={isOpen ? 'is-full' : ''}>{self.body}</p> : null}
-                  </div>
-                ) : (
-                  <div className="md-card-caption"><h3>{self.title}</h3></div>
-                )}
-                <footer className="md-card-foot">
-                  <span className={`md-dot status-${self.status ?? 'idea'}`} />
-                  <span className="md-card-source">{self.kind === 'web' && self.url ? host(self.url) : self.source || t(KIND_LABEL[self.kind] ?? '笔记')}</span>
-                  <span className="md-lib-when">{t('主灵感')}</span>
-                </footer>
-              </article>
-              </div>
-            )
-          })()}
         </div>
         {viewSnap ? (
           // 素材库全屏查看：单张图片。复用 .md-viewer 现有样式（快照无 production，只取其 image 层与文本层）
