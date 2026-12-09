@@ -213,6 +213,7 @@ export const STUDIO = {
   '把《{title}》从素材库移除：释放为独立灵感回到画布，还是彻底删除？': 'Removing “{title}” from the library: release it back to the canvas as a standalone idea, or delete it for good?',
   '移除后释放为独立灵感回到画布，还是彻底删除？': 'Release it back to the canvas as a standalone idea, or delete it for good?',
   '释放为灵感': 'Release as idea',
+  '主灵感': 'Main idea',
   '是否合并？': 'Merge?',
   '合并后《{a}》收进《{b}》的素材库，随时可拆出。': 'After merging, “{a}” moves into “{b}”’s library — unmerge any time.',
   '删除灵感《{title}》': 'Delete idea “{title}”',

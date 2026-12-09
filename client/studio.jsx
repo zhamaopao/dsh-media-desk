@@ -6,6 +6,7 @@ import { Media } from './card.jsx'
 import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveProduced, setDesk, toast, useDesk, watchProduction } from './desk.js'
 import { plural, t } from './i18n.js'
 import { Dialog, Icon, IconButton } from './ui.jsx'
+
 import { KIND_LABEL, SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, renderMarkdown, styleIcon, textLength, toLocalInput } from './util.js'
 
 const isBusy = asset => ['pending', 'running'].includes(asset?.status)
@@ -121,6 +122,13 @@ function IdeaCard({ item, live, settings }) {
       <span className="md-idea-label">{t('灵感')} · {fmtDate(item.createdAt)}</span>
       <AutoText className="md-idea-text" label={t('灵感')} value={item.title} disabled={running} onCommit={title => dispatchOps([{ op: 'update_item', id: item.id, title }], { label: t('修改灵感'), silent: true })} />
       <IdeaBody item={item} disabled={running} />
+      {validSnapshots(item).length ? (
+        <button type="button" className="md-lib-btn" disabled={running} onClick={() => setDesk({ library: { itemId: item.id } })}>
+          <Icon name="folder" size={15} />
+          <span>{t('素材库')}</span>
+          <span className="md-lib-count">{t('{n} 条', { n: validSnapshots(item).length })}</span>
+        </button>
+      ) : null}
       {!running ? (
         <div className="md-style-pick" role="radiogroup" aria-label={t('体裁')}>
           <span>{t('体裁')}</span>
@@ -142,12 +150,6 @@ function IdeaCard({ item, live, settings }) {
             {STYLE_CATEGORIES.map(name => <optgroup key={name} label={t(name)}>{styles.filter(style => style.preset && style.category === name).map(style => <option key={style.id} value={style.id}>{styleIcon(style)} {style.name}</option>)}</optgroup>)}
           </select>
         </label>
-      ) : null}
-      {validSnapshots(item).length ? (
-        <button type="button" className="md-lib-btn" disabled={running} onClick={() => setDesk({ library: { itemId: item.id } })}>
-          <span>🗂️ {t('素材库')}</span>
-          <span className="md-lib-count">{t('{n} 条', { n: validSnapshots(item).length })}</span>
-        </button>
       ) : null}
       {canStart ? (
         <div className="md-go-row">
@@ -608,6 +610,46 @@ function MaterialLibrary() {
       <div className="md-lib md-lib-wide">
         <p className="md-lib-sub">{t('《{title}》已合并的灵感 · {n} 条', { title: item.title, n: snapshots.length })}</p>
         <div className="md-wall md-lib-wall">
+          {/* 主灵感自己：同款卡片渲染，无垃圾桶、无并入时间、不可移除 */}
+          {(() => {
+            const self = item
+            const isOpen = expanded === self.id
+            const src = self.media?.src
+            const previewable = self.kind === 'image' || self.kind === 'video'
+            return (
+              <div className="md-wall-cell">
+              <article
+                className={`md-card kind-${self.kind ?? 'note'} md-lib-card is-main ${isOpen ? 'is-open' : ''}`}
+                data-main-label={t('主灵感')}
+                onPointerEnter={() => setHoverId(self.id)}
+                onPointerLeave={() => setHoverId(null)}
+                onClick={() => setExpanded(open => (open === self.id ? null : self.id))}
+              >
+                {previewable && src ? (
+                  <div className="md-card-media" onClick={e => { e.stopPropagation(); setViewSnap(self) }}>
+                    <Media item={self} autoPlay={hoverId === self.id} />
+                    {self.kind === 'video' ? <span className="md-card-play"><Icon name="play" size={12} fill /></span> : null}
+                  </div>
+                ) : null}
+                {self.kind === 'quote' ? (
+                  <div className={`md-card-quote md-lib-quote ${isOpen ? 'is-full' : ''}`}>{self.title}</div>
+                ) : self.kind === 'note' ? (
+                  <div className="md-card-note">
+                    <h3>{self.title}</h3>
+                    {self.body ? <p className={isOpen ? 'is-full' : ''}>{self.body}</p> : null}
+                  </div>
+                ) : (
+                  <div className="md-card-caption"><h3>{self.title}</h3></div>
+                )}
+                <footer className="md-card-foot">
+                  <span className={`md-dot status-${self.status ?? 'idea'}`} />
+                  <span className="md-card-source">{self.kind === 'web' && self.url ? host(self.url) : self.source || t(KIND_LABEL[self.kind] ?? '笔记')}</span>
+                  <span className="md-lib-when">{t('主灵感')}</span>
+                </footer>
+              </article>
+              </div>
+            )
+          })()}
           {snapshots.map((m) => {
             const isOpen = expanded === m.id
             const src = m.media?.src
