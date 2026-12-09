@@ -678,11 +678,11 @@ function MaterialLibrary() {
           <Dialog title={t('把《{title}》从素材库移除？', { title: removeAsk.title.slice(0, 20) })} onClose={() => setRemoveAsk(null)} width={400}>
             <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>{t('移除后释放为独立灵感回到画布，还是彻底删除？')}</p>
             <div className="md-form-foot" style={{ marginTop: 0 }}>
+              <span style={{ flex: 1 }} />
               <button type="button" className="md-btn is-danger" onClick={() => {
                 dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: removeAsk.id }, { op: 'delete_item', id: removeAsk.id }], { label: t('删除灵感《{title}》', { title: removeAsk.title.slice(0, 10) }) })
                 setRemoveAsk(null)
               }}>{t('删除')}</button>
-              <span style={{ flex: 1 }} />
               <button type="button" className="md-btn is-primary" onClick={() => {
                 dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: removeAsk.id }], { label: t('释放灵感') })
                 setRemoveAsk(null)
