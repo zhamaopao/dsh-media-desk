@@ -7,6 +7,7 @@ import { extractJson, fallbackArticle, fallbackPlan } from '../src/ai.js'
 import { assertPublicUrl, harvest, harvestText } from '../src/harvest.js'
 import { activeStyle, normalizeStyle, stylePrompts, styleToVoice } from '../src/style.js'
 import { articlePrompts, planPrompts } from '../src/ai.js'
+import { mergedMaterial } from '../src/ai.js'
 import { migrateState } from '../src/seed.js'
 import { requestRejection } from '../src/host.js'
 import { localIntent, parseWhen } from '../src/intents.js'
@@ -1183,4 +1184,58 @@ test('undo 撤回拆出：回到合并态，mergedAt 保留', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('U11 articlePrompts 把合并素材全文注进 material', () => {
+  const state = seed()
+  const item = state.items[0]
+  item.merges = [{ id: 's1', title: '源甲', body: '甲全文'.repeat(50), kind: 'note', source: '测试', tags: ['x'], mergedAt: NOW.toISOString() }]
+  const { system, user } = articlePrompts(state, item, '', null)
+  const material = JSON.parse(user.match(/<material>([\s\S]*?)<\/material>/)[1])
+  assert.equal(material.相关灵感.length, 1)
+  assert.equal(material.相关灵感[0].标题, '源甲')
+  assert.match(system, /相关灵感/)
+  assert.ok(user.includes('甲全文'.repeat(50)), '正文全文在场，未截断')
+})
+
+test('U12 planPrompts 同样注入；fallbackArticle 列源片段且无合并时不变', () => {
+  const state = seed()
+  const item = state.items[0]
+  item.merges = [{ id: 's1', title: '源甲', body: '甲全文'.repeat(50), kind: 'note', source: '测试', tags: ['x'], mergedAt: NOW.toISOString() }]
+  const material = JSON.parse(planPrompts(state, item, { imageCount: 3, shotCount: 5 }).user.match(/<material>([\s\S]*?)<\/material>/)[1])
+  assert.equal(material.相关灵感.length, 1)
+  assert.ok(material.相关灵感[0].正文.includes('甲全文'), '正文在场')
+
+  const draft = fallbackArticle(state, item)
+  assert.match(draft, /## 相关灵感/)
+  assert.match(draft, /源甲/)
+  assert.ok(draft.includes('甲全文'.repeat(50).slice(0, 200)), 'body 前 200 字片段在场')
+
+  const bare = fallbackArticle(state, { ...item, merges: undefined })
+  assert.doesNotMatch(bare, /相关灵感/)
+})
+
+test('U13 compactState 通过 chatPrompts 暴露 mergedCount，不带快照正文', () => {
+  const state = seed()
+  const item = state.items[0]
+  item.merges = [
+    { id: 's1', title: '源甲', body: '甲正文标记串', kind: 'note', source: '测试', tags: [], mergedAt: NOW.toISOString(), mergedFrom: '画布' },
+    { id: 's2', title: '源乙', body: '乙正文标记串', kind: 'note', source: '测试', tags: [], mergedAt: NOW.toISOString(), mergedFrom: '画布' },
+    { id: 's3', title: '旧形态', at: NOW.toISOString(), images: [], kind: 'note' },
+  ]
+  const prompts = chatPrompts(state, 'x', { focusId: item.id, now: NOW })
+  assert.match(prompts.user, /"mergedCount":2/)
+  assert.doesNotMatch(prompts.user, /甲正文标记串/)
+  assert.doesNotMatch(prompts.user, /乙正文标记串/)
+})
+
+test('U14 mergedMaterial 对旧形态容错', () => {
+  const legacy = { id: 'x', title: '旧', at: NOW.toISOString(), images: [], kind: 'note' }
+  assert.equal(mergedMaterial({ merges: [legacy] }), null)
+  const fresh = { id: 'y', title: '新', body: '新的正文', kind: 'note', mergedAt: NOW.toISOString() }
+  const mixed = mergedMaterial({ merges: [legacy, fresh] })
+  assert.equal(mixed.length, 1)
+  assert.equal(mixed[0].标题, '新')
+  assert.equal(mergedMaterial({}), null)
+  assert.equal(mergedMaterial(null), null)
 })
