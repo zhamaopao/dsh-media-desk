@@ -265,10 +265,22 @@ function HeroTile({ item, live, onView }) {
           setDesk({ dialog: {
             title: t('删除《{title}》？', { title: item.title.slice(0, 20) }),
             // FormDialog 没有 note/danger props，hidden 字段渲染为 md-muted 文本，警告走这条现有通道
-            fields: [{ name: 'warn', label: t('其中含 {n} 条已合并灵感，删除后它们一并消失，不可恢复。', { n: snapshots.length }), type: 'hidden' }],
+            fields: [
+              { name: 'warn', label: t('其中含 {n} 条已合并灵感，删除后它们一并消失，不可恢复。', { n: snapshots.length }), type: 'hidden' },
+              // 释放：删除前把全部快照拆回画布（T01 用户追加，2026-12-09）
+              { name: 'release', label: t('先释放已合并的灵感（拆回画布，不删除它们）'), type: 'checkbox' },
+            ],
             submitLabel: t('删除'),
-            onSubmit: () => {
-              dispatchOps([{ op: 'delete_item', id: item.id }], { label: t('删除《{title}》', { title: item.title.slice(0, 10) }) })
+            onSubmit: (values) => {
+              if (values.release) {
+                // 先逐张拆出（快照回画布），再删主条目——同一批 ops，一次撤销可整体还原
+                dispatchOps([
+                  ...snapshots.map(m => ({ op: 'unmerge', id: item.id, snapshotId: m.id })),
+                  { op: 'delete_item', id: item.id },
+                ], { label: t('释放并删除《{title}》', { title: item.title.slice(0, 10) }) })
+              } else {
+                dispatchOps([{ op: 'delete_item', id: item.id }], { label: t('删除《{title}》', { title: item.title.slice(0, 10) }) })
+              }
               closeItem()
             },
           } })
@@ -596,6 +608,14 @@ function MaterialLibrary() {
             const previewable = m.kind === 'image' || m.kind === 'video'
             return (
               <article key={m.id} className={`md-card kind-${m.kind ?? 'note'} md-lib-card ${isOpen ? 'is-open' : ''}`} onClick={() => setExpanded(open => (open === m.id ? null : m.id))}>
+                <div className="md-lib-top">
+                  <span className="md-lib-out-icon" title={running ? undefined : t('拆出')} aria-label={t('拆出')}>
+                    <IconButton icon="trash" label={t('拆出')} disabled={running} onClick={(event) => {
+                      event.stopPropagation()
+                      dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: m.id }], { label: t('拆出灵感') })
+                    }} />
+                  </span>
+                </div>
                 <span className="md-lib-meta">{fmtDate(m.mergedAt)}{t('并入')}</span>
                 {previewable && src ? (
                   <div className="md-card-media">
@@ -615,15 +635,7 @@ function MaterialLibrary() {
                 <footer className="md-card-foot">
                   <span className="md-dot status-idea" />
                   <span className="md-card-source">{m.kind === 'web' && m.url ? host(m.url) : m.source || t(KIND_LABEL[m.kind] ?? '笔记')}</span>
-                  <button
-                    type="button"
-                    className="md-btn is-small md-lib-out"
-                    disabled={running}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: m.id }], { label: t('拆出灵感') })
-                    }}
-                  >{t('拆出')}</button>
+                  <span className="md-lib-when">{fmtDate(m.mergedAt)}{t('并入')}</span>
                 </footer>
               </article>
             )
