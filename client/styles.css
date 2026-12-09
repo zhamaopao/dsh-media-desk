@@ -849,3 +849,9 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-node.is-merge-target .md-card { box-shadow: 0 0 0 1.5px var(--primary), var(--dsw-elevation-soft); }
 /* 主卡 +N 角标：跟在 source 后面，time 仍用 margin-left:auto 右对齐 */
 .md-badge-merge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 8px; border-radius: 999px; corner-shape: round; background: color-mix(in srgb, #e8c268 16%, transparent); color: #e8c268; font-size: 11px; font-weight: 600; white-space: nowrap; flex: none; }
+
+/* —— T01 IdeaCard 固定 —— */
+/* top（Studio=IdeaCard，全局对话=ModelAlert）已移出 md-dock-scroll，固定在 header 下方不随消息滚动；
+   侧边距沿用原滚动容器的内边距（Studio 14px，全局 dock 18px） */
+.md-studio .md-idea-card { margin: 6px 14px 0; }
+.md-dock .md-model-alert { margin: 0 18px 8px; }

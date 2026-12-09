@@ -72,8 +72,9 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
   return (
     <div className="md-chat">
       <header className="md-dock-head" data-window-drag="">{head}</header>
+      {/* T01/T6：top（Studio=IdeaCard，全局对话=ModelAlert）固定在 header 下，不随消息滚动 */}
+      {top}
       <div className="md-dock-scroll" ref={scroller} aria-live="polite">
-        {top}
         {chat.length === 0 && intro ? (
           <div className="md-dock-intro">
             <h3>{t('说一句话，')}<br />{t('剩下的我来补全。')}</h3>
