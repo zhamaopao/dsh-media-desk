@@ -674,9 +674,9 @@ function MaterialLibrary() {
           </div>
         ) : null}
         {removeAsk ? (
-          // 移除确认：Dialog 裸渲染两按钮并排（释放/删除），无「取消」钮——右上 × 与遮罩即取消
-          <Dialog title={t('把《{title}》从素材库移除？', { title: removeAsk.title.slice(0, 20) })} onClose={() => setRemoveAsk(null)} width={400}>
-            <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>{t('移除后释放为独立灵感回到画布，还是彻底删除？')}</p>
+          // 移除确认：Dialog 裸渲染两按钮并排（释放/删除），无「取消」钮——右上 × 与遮罩即取消；标题短句，明细进正文
+          <Dialog title={t('是否移除？')} onClose={() => setRemoveAsk(null)} width={400}>
+            <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>{t('把《{title}》从素材库移除：释放为独立灵感回到画布，还是彻底删除？', { title: removeAsk.title.slice(0, 20) })}</p>
             <div className="md-form-foot" style={{ marginTop: 0 }}>
               <span style={{ flex: 1 }} />
               <button type="button" className="md-btn is-danger" onClick={() => {
