@@ -598,8 +598,8 @@ function MaterialLibrary() {
     try { return new URL(url).hostname.replace(/^www\./, '') } catch { return null }
   }
   return (
-    <Dialog title={t('素材库')} onClose={close} width={720}>
-      <div className="md-lib">
+    <Dialog title={t('素材库')} onClose={close} width="min(65vw, 1400px)">
+      <div className="md-lib md-lib-wide">
         <p className="md-lib-sub">{t('《{title}》已合并的灵感 · {n} 条', { title: item.title, n: snapshots.length })}</p>
         <div className="md-wall md-lib-wall">
           {snapshots.map((m) => {
@@ -626,7 +626,7 @@ function MaterialLibrary() {
                 ) : null}
                 {m.kind === 'quote' ? (
                   // 金句卡：与灵感墙同款衬线大字（md-card-quote），收起时限高滚动，展开全文
-                  <div className={`md-card-quote ${isOpen ? 'is-full' : ''}`}>{m.title}</div>
+                  <div className={`md-card-quote md-lib-quote ${isOpen ? 'is-full' : ''}`}>{m.title}</div>
                 ) : m.kind === 'note' ? (
                   <div className="md-card-note">
                     <h3>{m.title}</h3>
