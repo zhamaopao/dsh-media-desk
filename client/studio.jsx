@@ -622,20 +622,18 @@ function MaterialLibrary() {
                   <span className="md-lib-out-icon" title={running ? undefined : t('拆出')} aria-label={t('拆出')}>
                     <IconButton icon="trash" label={t('拆出')} disabled={running} onClick={(event) => {
                       event.stopPropagation()
-                      // 拆出即删除快照，先确认；勾「释放」则重建回画布，不勾则彻底丢弃（T01 用户追加，2026-12-09）
+                      // 是=释放回画布（unmerge），否=彻底删除（unmerge+delete_item）——两按钮一步选完，无 checkbox（T01 用户追加，2026-12-09）
                       setDesk({ dialog: {
-                        title: t('把《{title}》从素材库删除？', { title: m.title.slice(0, 20) }),
+                        title: t('把《{title}》从素材库移除？', { title: m.title.slice(0, 20) }),
                         fields: [
-                          { name: 'warn', label: t('删除后这条灵感将从《{b}》的素材库移除。', { b: item.title.slice(0, 12) }), type: 'hidden' },
-                          { name: 'release', label: t('释放为独立灵感（回到画布，不删除内容）'), type: 'checkbox' },
+                          { name: 'warn', label: t('移除后释放为独立灵感回到画布，还是彻底删除？'), type: 'hidden' },
                         ],
-                        submitLabel: t('删除'),
-                        onSubmit: (values) => {
-                          if (values.release) {
-                            dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: m.id }], { label: t('释放灵感') })
-                          } else {
-                            dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: m.id }, { op: 'delete_item', id: m.id }], { label: t('删除灵感《{title}》', { title: m.title.slice(0, 10) }) })
-                          }
+                        submitLabel: t('释放为灵感'),
+                        onDelete: () => {
+                          dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: m.id }, { op: 'delete_item', id: m.id }], { label: t('删除灵感《{title}》', { title: m.title.slice(0, 10) }) })
+                        },
+                        onSubmit: () => {
+                          dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: m.id }], { label: t('释放灵感') })
                         },
                       } })
                     }} />
