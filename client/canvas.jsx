@@ -339,10 +339,12 @@ function Scatter() {
         if (!moved) return
         setTimeout(() => { suppressClick.current = false }, 0)
         if (targetId) {
-          // 命中了别的卡：不写 pos，卡片视觉复位后弹合并确认框
+          // 命中了别的卡：不写 pos，卡片复位后弹合并确认框。
+          // 复位要写回原坐标而不是清空内联样式：清空后 React 差量发现「前后渲染值相同」不会重写 DOM，
+          // left/top 会停在 auto 上让卡片跳到 world 原点。
           delete dragPos.current[id]
-          cardEl.style.left = ''
-          cardEl.style.top = ''
+          cardEl.style.left = `${origin.x}px`
+          cardEl.style.top = `${origin.y}px`
           force()
           setMergeAsk({ sourceId: id, targetId })
           return
@@ -466,16 +468,19 @@ function Scatter() {
         <IconButton icon="zoomIn" label={t('放大')} onClick={() => zoomAt(1.25, ...center(), false)} />
       </div>
       {mergeAsk && mergeSource && mergeTargetItem ? (
-        <Dialog title={t('把《{a}》并进《{b}》？', { a: mergeSource.title, b: mergeTargetItem.title })} onClose={() => setMergeAsk(null)}>
-          <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>
-            {t('《{b}》成稿时会一起参考《{a}》的内容。合并后《{a}》从画布收进《{b}》，随时可以在《{b}》的素材库里拆出来。', { a: mergeSource.title, b: mergeTargetItem.title })}
-          </p>
-          <div className="md-form-foot">
-            <span style={{ flex: 1 }} />
-            <button type="button" className="md-btn" onClick={() => setMergeAsk(null)}>{t('取消')}</button>
-            <button type="button" className="md-btn is-primary" disabled={mergeBusy} onClick={confirmMerge}>{mergeBusy ? t('合并中…') : t('并进去')}</button>
-          </div>
-        </Dialog>
+        // 拦下 pointerdown 冒泡：mask 上按下拖动不能变成画布平移
+        <div onPointerDown={e => e.stopPropagation()}>
+          <Dialog title={t('把《{a}》并进《{b}》？', { a: mergeSource.title, b: mergeTargetItem.title })} onClose={() => setMergeAsk(null)}>
+            <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>
+              {t('《{b}》成稿时会一起参考《{a}》的内容。合并后《{a}》从画布收进《{b}》，随时可以在《{b}》的素材库里拆出来。', { a: mergeSource.title, b: mergeTargetItem.title })}
+            </p>
+            <div className="md-form-foot">
+              <span style={{ flex: 1 }} />
+              <button type="button" className="md-btn" onClick={() => setMergeAsk(null)}>{t('取消')}</button>
+              <button type="button" className="md-btn is-primary" disabled={mergeBusy} onClick={confirmMerge}>{mergeBusy ? t('合并中…') : t('并进去')}</button>
+            </div>
+          </Dialog>
+        </div>
       ) : null}
     </div>
   )
