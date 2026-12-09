@@ -1021,3 +1021,166 @@ test('参考内容：风格卡带上断句、逻辑、讲述和衔接；原文�
   state.activeStyleId = null
   assert.match(articlePrompts(state, item, '我说话爱用反问').system, /看问题的逻辑[\s\S]*我说话爱用反问/)
 })
+// —— merge_items / unmerge ——
+
+function mergeSeed() {
+  const state = seed()
+  const a = { id: 'm_a', kind: 'note', title: '灵感甲', body: '甲的正文', tags: ['t1'], status: 'idea', personaIds: [], pos: { x: 1, y: 2, r: 0 }, createdAt: NOW.toISOString(), drafts: {}, url: null, source: '', scheduledAt: null, platform: null }
+  const b = { id: 'm_b', kind: 'note', title: '灵感乙', body: '乙的正文', tags: [], status: 'idea', personaIds: [], pos: { x: 3, y: 4, r: 0 }, createdAt: NOW.toISOString(), drafts: {}, url: null, source: '', scheduledAt: null, platform: null }
+  state.items.push(a, b)
+  return { state, a, b }
+}
+
+test('merge_items 基础：源条目删除并快照进主条目 merges', () => {
+  const { state, a, b } = mergeSeed()
+  const { receipts, errors } = applyOps(state, [{ op: 'merge_items', id: b.id, sources: [a.id] }])
+  assert.deepEqual(errors, [])
+  assert.equal(state.items.some(row => row.id === a.id), false, '源条目从 items 消失')
+  assert.equal(state.items.length, 26)
+  const snap = b.merges[0]
+  assert.equal(snap.id, a.id)
+  assert.equal(snap.title, '灵感甲')
+  assert.equal(snap.body, '甲的正文')
+  assert.deepEqual(snap.tags, ['t1'])
+  assert.deepEqual(snap.pos, { x: 1, y: 2, r: 0 })
+  assert.equal(snap.createdAt, a.createdAt)
+  assert.equal(typeof snap.mergedAt, 'string')
+  assert.ok(!Number.isNaN(Date.parse(snap.mergedAt)))
+  assert.equal(snap.mergedFrom, '画布')
+  assert.equal(receipts[0].text, '把 1 条灵感并进《灵感乙》')
+  assert.equal(receipts[0].target, b.id)
+  assert.equal(receipts[0].kind, 'item')
+})
+
+test('merge_items 快照是结构克隆，主条目后改不影响快照', () => {
+  const { state, a, b } = mergeSeed()
+  applyOps(state, [{ op: 'merge_items', id: b.id, sources: [a.id] }])
+  b.title = '被改过的乙'
+  assert.equal(b.merges[0].title, '灵感甲', '改主条目不动快照')
+})
+
+test('unmerge 把快照重建成灵感，快照从 merges 移除，元数据被删', () => {
+  const { state, a, b } = mergeSeed()
+  applyOps(state, [{ op: 'merge_items', id: b.id, sources: [a.id] }])
+  const { receipts } = applyOps(state, [{ op: 'unmerge', id: b.id, snapshotId: a.id }])
+  const back = state.items.find(row => row.id === a.id)
+  assert.ok(back, '重建回 items')
+  assert.equal(back.title, '灵感甲')
+  assert.equal(back.body, '甲的正文')
+  assert.deepEqual(back.tags, ['t1'])
+  assert.equal(back.pos.x, 1)
+  assert.equal(back.createdAt, a.createdAt)
+  assert.equal(state.items.at(-1).id, a.id, '重建行放在末尾')
+  assert.equal('merges' in b, false, 'merges 清空后 delete 掉键')
+  assert.equal('mergedAt' in back, false)
+  assert.equal('mergedFrom' in back, false)
+  assert.equal('merges' in back, false)
+  assert.equal(receipts[0].text, '把《灵感乙》拆出《灵感甲》')
+  assert.equal(receipts[0].target, b.id)
+})
+
+test('unmerge 后 merges 空则主条目不再有 merges 键', () => {
+  const { state, a, b } = mergeSeed()
+  applyOps(state, [{ op: 'merge_items', id: b.id, sources: [a.id] }])
+  applyOps(state, [{ op: 'unmerge', id: b.id, snapshotId: a.id }])
+  assert.equal('merges' in b, false)
+})
+
+test('merge_items 展平：被并方自带的快照提升到目标 merges', () => {
+  const { state, a, b } = mergeSeed()
+  const c = { id: 'm_c', kind: 'note', title: '灵感丙', body: '丙的正文', tags: [], status: 'idea', personaIds: [], pos: { x: 5, y: 6, r: 0 }, createdAt: NOW.toISOString(), drafts: {}, url: null, source: '', scheduledAt: null, platform: null }
+  state.items.push(c)
+  applyOps(state, [{ op: 'merge_items', id: b.id, sources: [a.id] }])
+  applyOps(state, [{ op: 'merge_items', id: c.id, sources: [b.id] }])
+  const merged = c.merges
+  assert.equal(merged.length, 2)
+  assert.equal(merged[0].id, b.id)
+  assert.equal('merges' in merged[0], false, '被并方快照不带 merges 键')
+  assert.equal(typeof merged[0].mergedAt, 'string')
+  assert.equal(merged[1].id, a.id, '被并方内部快照按原序跟随')
+  assert.equal(typeof merged[1].mergedAt, 'string')
+  assert.equal(state.items.some(row => row.id === b.id), false)
+  assert.equal(state.items.some(row => row.id === a.id), false)
+})
+
+test('merge_items 拒绝已发布的源，状态不变', () => {
+  const { state, a, b } = mergeSeed()
+  applyOps(state, [{ op: 'set_status', id: a.id, status: 'published' }])
+  const { errors } = applyOps(state, [{ op: 'merge_items', id: b.id, sources: [a.id] }])
+  assert.deepEqual(errors, ['已发布的内容不能被合并'])
+  assert.equal(state.items.length, 27)
+  assert.equal('merges' in b, false)
+})
+
+test('merge_items sources 含主自身时没有要合并的灵感', () => {
+  const { state, b } = mergeSeed()
+  const { errors } = applyOps(state, [{ op: 'merge_items', id: b.id, sources: [b.id] }])
+  assert.deepEqual(errors, ['没有要合并的灵感'])
+  assert.equal('merges' in b, false)
+})
+
+test('merge_items 全有或全无：一个源非法整个批次失败', () => {
+  const { state, a, b } = mergeSeed()
+  const c = { id: 'm_c', kind: 'note', title: '灵感丙', body: '丙的正文', tags: [], status: 'idea', personaIds: [], pos: { x: 5, y: 6, r: 0 }, createdAt: NOW.toISOString(), drafts: {}, url: null, source: '', scheduledAt: null, platform: null }
+  state.items.push(c)
+  applyOps(state, [{ op: 'set_status', id: c.id, status: 'published' }])
+  const { errors } = applyOps(state, [{ op: 'merge_items', id: b.id, sources: [c.id, a.id] }])
+  assert.deepEqual(errors, ['已发布的内容不能被合并'])
+  assert.equal(state.items.some(row => row.id === a.id), true, '正常源也不被并入')
+  assert.equal(state.items.length, 28)
+  assert.equal('merges' in b, false)
+})
+
+test('undo 撤回合并：源条目回到原位原字段', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'md-merge-undo-'))
+  try {
+    const store = new Store(dir)
+    await store.mutate('造数', (draft) => {
+      draft.items.push(
+        { id: 'm_a', kind: 'note', title: '灵感甲', body: '甲的正文', tags: [], status: 'idea', personaIds: [], pos: { x: 1, y: 2, r: 0 }, createdAt: NOW.toISOString(), drafts: {}, url: null, source: '', scheduledAt: null, platform: null },
+        { id: 'm_b', kind: 'note', title: '灵感乙', body: '乙的正文', tags: [], status: 'idea', personaIds: [], pos: { x: 3, y: 4, r: 0 }, createdAt: NOW.toISOString(), drafts: {}, url: null, source: '', scheduledAt: null, platform: null },
+      )
+    })
+    const before = await store.read()
+    const indexA = before.items.findIndex(row => row.id === 'm_a')
+    await store.mutate('合并', (draft) => { applyOps(draft, [{ op: 'merge_items', id: 'm_b', sources: ['m_a'] }]) })
+    const merged = await store.read()
+    assert.equal(merged.items.some(row => row.id === 'm_a'), false)
+    assert.equal(await store.undoLast(), '合并')
+    const after = await store.read()
+    assert.equal(after.items[indexA].id, 'm_a', '回到合并前的位置')
+    assert.equal(after.items[indexA].title, '灵感甲')
+    const main = after.items.find(row => row.id === 'm_b')
+    assert.equal('merges' in main, false)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('undo 撤回拆出：回到合并态，mergedAt 保留', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'md-unmerge-undo-'))
+  try {
+    const store = new Store(dir)
+    await store.mutate('造数', (draft) => {
+      draft.items.push(
+        { id: 'm_a', kind: 'note', title: '灵感甲', body: '甲的正文', tags: [], status: 'idea', personaIds: [], pos: { x: 1, y: 2, r: 0 }, createdAt: NOW.toISOString(), drafts: {}, url: null, source: '', scheduledAt: null, platform: null },
+        { id: 'm_b', kind: 'note', title: '灵感乙', body: '乙的正文', tags: [], status: 'idea', personaIds: [], pos: { x: 3, y: 4, r: 0 }, createdAt: NOW.toISOString(), drafts: {}, url: null, source: '', scheduledAt: null, platform: null },
+      )
+      applyOps(draft, [{ op: 'merge_items', id: 'm_b', sources: ['m_a'] }])
+    }, { undoable: false })
+    await store.mutate('拆出', (draft) => { applyOps(draft, [{ op: 'unmerge', id: 'm_b', snapshotId: 'm_a' }]) })
+    const split = await store.read()
+    assert.equal(split.items.some(row => row.id === 'm_a'), true)
+    assert.equal('merges' in split.items.find(row => row.id === 'm_b'), false)
+    assert.equal(await store.undoLast(), '拆出')
+    const back = await store.read()
+    assert.equal(back.items.some(row => row.id === 'm_a'), false, 'A 回到合并态就消失')
+    const merges = back.items.find(row => row.id === 'm_b').merges
+    assert.equal(merges.length, 1)
+    assert.equal(merges[0].id, 'm_a')
+    assert.equal(typeof merges[0].mergedAt, 'string', 'mergedAt 保留')
+    assert.equal(merges[0].mergedFrom, '画布')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

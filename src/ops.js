@@ -153,6 +153,51 @@ const handlers = {
     state.metrics = state.metrics.filter(row => row.itemId !== op.id)
     return { text: tr('删除《{title}》', { title: short(item.title) }) }
   },
+  // 吸收式合并：源条目删掉，全量快照头插进主条目的 merges（不进 ITEM_FIELDS，只由这对 op 维护）。
+  merge_items(state, op, now) {
+    const main = findById(state.items, op.id)
+    const sourceIds = (Array.isArray(op.sources) ? op.sources : []).filter(id => id !== main.id)
+    if (!sourceIds.length) throw new Error(tr('没有要合并的灵感'))
+    // 全有或全无：先把所有源校验完再动手，多源是一个原子批次
+    const sources = sourceIds.map(id => {
+      const row = findById(state.items, id)
+      if (row.status === 'published') throw new Error(tr('已发布的内容不能被合并'))
+      return row
+    })
+    const batch = []
+    for (const row of sources) {
+      const snapshot = structuredClone(row)
+      delete snapshot.merges
+      snapshot.mergedAt = now
+      snapshot.mergedFrom = op.from === '对话' ? '对话' : '画布'
+      batch.push(snapshot)
+      // 被并方自己带来的快照依次提升，按原序跟在它后面
+      for (const inner of row.merges ?? []) {
+        const copy = structuredClone(inner)
+        delete copy.merges
+        batch.push(copy)
+      }
+    }
+    main.merges = [...batch, ...(main.merges ?? [])]
+    const gone = new Set(sourceIds)
+    state.items = state.items.filter(row => !gone.has(row.id))
+    return { text: tr('把 {n} 条灵感并进《{title}》', { n: sources.length, title: short(main.title) }), target: main.id, kind: 'item' }
+  },
+  // 拆出：从主条目的 merges 里按快照 id 取回，重建成一条普通灵感放到末尾
+  unmerge(state, op) {
+    const main = findById(state.items, op.id)
+    const list = main.merges ?? []
+    const index = list.findIndex(row => row.id === op.snapshotId)
+    if (index < 0) throw new Error(tr('找不到对象：{id}', { id: op.snapshotId }))
+    const [snapshot] = list.splice(index, 1)
+    const item = structuredClone(snapshot)
+    delete item.mergedAt
+    delete item.mergedFrom
+    delete item.merges
+    state.items.push(item)
+    if (!list.length) delete main.merges
+    return { text: tr('把《{a}》拆出《{b}》', { a: short(main.title), b: short(item.title) }), target: main.id, kind: 'item' }
+  },
   schedule_item(state, op) {
     const item = findById(state.items, op.id)
     const when = coerce('date', op.scheduledAt)
