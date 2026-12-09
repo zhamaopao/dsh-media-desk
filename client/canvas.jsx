@@ -1,9 +1,9 @@
 // 首页：一句话记一个灵感。灵感可以散落在空间里，也可以按时间排成信息流。
 import React from 'react'
 import { Card, openCapture } from './card.jsx'
-import { captureFiles, captureUrl, dispatchOps, openItem, setDesk, useDesk } from './desk.js'
+import { captureFiles, captureUrl, dispatchOps, getDesk, openItem, setDesk, useDesk } from './desk.js'
 import { plural, t } from './i18n.js'
-import { Icon, IconButton, Segmented } from './ui.jsx'
+import { Icon, IconButton, Segmented, Dialog } from './ui.jsx'
 import { MiniStamps } from './stamps.jsx'
 import { cardSize, scatterLayout } from './layout.js'
 import { relatedIdeas, relatedLayout } from './related.js'
@@ -154,6 +154,10 @@ function Scatter() {
   const [, force] = React.useReducer(v => v + 1, 0)
   const entered = React.useRef(new Set())
   const suppressClick = React.useRef(false)
+  const mergeTarget = React.useRef(null)
+  // 拖卡到另一张卡上松手时，先弹确认框再真正合并
+  const [mergeAsk, setMergeAsk] = React.useState(null)
+  const [mergeBusy, setMergeBusy] = React.useState(false)
 
   const kind = useDesk(s => s.kindFilter)
   const related = useDesk(s => s.related)
@@ -278,6 +282,18 @@ function Scatter() {
     if (cardEl) {
       const id = cardEl.dataset.node
       const origin = posOf(items.find(i => i.id === id))
+      // 命中检测：指针的画布坐标落在哪张其他卡片的渲染矩形内，哪张就是合并目标
+      const setMergeTarget = (targetId) => {
+        if (mergeTarget.current === targetId) return
+        if (mergeTarget.current) {
+          stageRef.current?.querySelector(`[data-node="${mergeTarget.current}"]`)?.classList.remove('md-merge-target')
+        }
+        mergeTarget.current = targetId
+        if (targetId) {
+          stageRef.current?.querySelector(`[data-node="${targetId}"]`)?.classList.add('md-merge-target')
+        }
+      }
+      const clearMergeTarget = () => setMergeTarget(null)
       const onMove = (e) => {
         const dx = (e.clientX - startX) / c.s
         const dy = (e.clientY - startY) / c.s
@@ -291,14 +307,47 @@ function Scatter() {
         dragPos.current[id] = next
         cardEl.style.left = `${next.x}px`
         cardEl.style.top = `${next.y}px`
+        // 指针位置换算成画布坐标：world 的屏幕位置 + (指针相对 stage 的位置 - 相机平移) / 相机缩放
+        const world = worldRef.current
+        const stage = stageRef.current
+        if (!world || !stage) return
+        const box = world.getBoundingClientRect()
+        const px = (e.clientX - box.left) / c.s
+        const py = (e.clientY - box.top) / c.s
+        const live = getDesk().state.items
+        const byId = new Map(live.map(row => [row.id, row]))
+        const posNow = (row) => (row.id === id ? next : posOf(row))
+        let hit = null
+        for (const node of stage.querySelectorAll('[data-node]')) {
+          const otherId = node.dataset.node
+          if (otherId === id) continue
+          const row = byId.get(otherId)
+          if (!row) continue
+          const p = posNow(row)
+          const halfW = node.offsetWidth / 2
+          const halfH = node.offsetHeight / 2
+          if (px >= p.x - halfW && px <= p.x + halfW && py >= p.y - halfH && py <= p.y + halfH) hit = otherId
+        }
+        setMergeTarget(hit)
       }
       const onUp = async () => {
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', onUp)
         cardEl.classList.remove('is-dragging')
+        const targetId = mergeTarget.current
+        clearMergeTarget()
         if (!moved) return
-        const next = dragPos.current[id]
         setTimeout(() => { suppressClick.current = false }, 0)
+        if (targetId) {
+          // 命中了别的卡：不写 pos，卡片视觉复位后弹合并确认框
+          delete dragPos.current[id]
+          cardEl.style.left = ''
+          cardEl.style.top = ''
+          force()
+          setMergeAsk({ sourceId: id, targetId })
+          return
+        }
+        const next = dragPos.current[id]
         await dispatchOps([{ op: 'update_item', id, pos: { x: Math.round(next.x), y: Math.round(next.y), r: next.r } }], { undoable: false, silent: true })
         delete dragPos.current[id]
         force()
@@ -382,6 +431,17 @@ function Scatter() {
     return [w / 2, h / 2]
   }
 
+  // 合并确认框：确认后走唯一的 ops 出口
+  const confirmMerge = async () => {
+    if (!mergeAsk || mergeBusy) return
+    setMergeBusy(true)
+    await dispatchOps([{ op: 'merge_items', id: mergeAsk.targetId, sources: [mergeAsk.sourceId], from: '画布' }], { label: t('合并灵感') })
+    setMergeBusy(false)
+    setMergeAsk(null)
+  }
+  const mergeSource = mergeAsk ? items.find(i => i.id === mergeAsk.sourceId) : null
+  const mergeTargetItem = mergeAsk ? items.find(i => i.id === mergeAsk.targetId) : null
+
   return (
     <div
       className="md-stage"
@@ -405,6 +465,18 @@ function Scatter() {
         <IconButton icon="target" label={t('回到中心')} onClick={() => flyTo(frameHome())} />
         <IconButton icon="zoomIn" label={t('放大')} onClick={() => zoomAt(1.25, ...center(), false)} />
       </div>
+      {mergeAsk && mergeSource && mergeTargetItem ? (
+        <Dialog title={t('把《{a}》并进《{b}》？', { a: mergeSource.title, b: mergeTargetItem.title })} onClose={() => setMergeAsk(null)}>
+          <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>
+            {t('《{b}》成稿时会一起参考《{a}》的内容。合并后《{a}》从画布收进《{b}》，随时可以在《{b}》的素材库里拆出来。', { a: mergeSource.title, b: mergeTargetItem.title })}
+          </p>
+          <div className="md-form-foot">
+            <span style={{ flex: 1 }} />
+            <button type="button" className="md-btn" onClick={() => setMergeAsk(null)}>{t('取消')}</button>
+            <button type="button" className="md-btn is-primary" disabled={mergeBusy} onClick={confirmMerge}>{mergeBusy ? t('合并中…') : t('并进去')}</button>
+          </div>
+        </Dialog>
+      ) : null}
     </div>
   )
 }

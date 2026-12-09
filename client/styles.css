@@ -843,3 +843,9 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-version { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 14px 0 4px; color: var(--ink3); font-size: 12px; line-height: 18px; }
 .md-version a { color: var(--accent, #6b5cff); text-decoration: none; }
 .md-version a:hover { text-decoration: underline; }
+
+/* —— T01 合并 —— */
+/* 拖卡合并：目标卡描边高亮 */
+.md-node.is-merge-target .md-card { box-shadow: 0 0 0 1.5px var(--primary), var(--dsw-elevation-soft); }
+/* 主卡 +N 角标：跟在 source 后面，time 仍用 margin-left:auto 右对齐 */
+.md-badge-merge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 8px; border-radius: 999px; corner-shape: round; background: color-mix(in srgb, #e8c268 16%, transparent); color: #e8c268; font-size: 11px; font-weight: 600; white-space: nowrap; flex: none; }

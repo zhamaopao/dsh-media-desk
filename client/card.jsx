@@ -80,6 +80,12 @@ export function Card({ item: raw, onOpen }) {
       <footer className="md-card-foot">
         <span className={`md-dot status-${item.status}`} title={t(STATUS_LABEL[item.status])} />
         <span className="md-card-source">{item.kind === 'web' && item.url ? hostOf(item.url) : item.source || t(KIND_LABEL[item.kind])}</span>
+        {raw.merges?.length ? (
+          <span
+            className="md-badge-merge"
+            title={t('已并 {n} 条灵感：{titles}', { n: raw.merges.length, titles: raw.merges.slice(0, 2).map(m => m.title).join('、') + (raw.merges.length > 2 ? '…' : '') })}
+          >⧉ +{raw.merges.length}</span>
+        ) : null}
         <span className="md-card-time">{running ? <span className="md-shimmer">{t('正在成稿')}</span> : item.production?.status === 'done' ? t('已成稿') : item.scheduledAt && item.status !== 'published' ? relativeDay(item.scheduledAt) : ''}</span>
       </footer>
     </article>
