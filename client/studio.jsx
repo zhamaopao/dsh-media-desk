@@ -106,7 +106,7 @@ const FORMAT_OPTIONS = [
 ]
 
 /** 对话栏顶部：这条灵感，以及唯一的入口。 */
-function IdeaCard({ item, live, settings, onDeleteAsk }) {
+function IdeaCard({ item, live, settings }) {
   const production = item.production
   const running = production?.status === 'running'
   const styles = useDesk(s => s.state.styles ?? [])
@@ -190,7 +190,7 @@ function Stat({ icon, value, unit }) {
 }
 
 /** 主视觉：渐变底、大标题、数字，右边是视频封面和配图的拼贴。 */
-function HeroTile({ item, live, onView }) {
+function HeroTile({ item, live, onView, onDeleteAsk }) {
   const settings = useDesk(s => s.settings)
   const production = item.production
   const running = production?.status === 'running'
@@ -543,7 +543,7 @@ function Sheet({ item, live }) {
   return (
     <div className="md-sheet">
       <div className={`md-bento ${open ? 'has-open' : ''}`} ref={bento}>
-        <HeroTile item={item} live={live} onView={setViewing} />
+        <HeroTile item={item} live={live} onView={setViewing} onDeleteAsk={(it, snaps) => setDeleteAsk({ item: it, snapshots: snaps })} />
         <section {...tile('article')}>
           <ArticleTile item={item} live={live} open={open === 'article'} onToggle={() => toggle('article')} onView={setViewing} tileRef={articleRef} />
         </section>
@@ -776,7 +776,7 @@ export function Studio() {
               <h2>{t('成稿')}</h2>
             </>
           )}
-          top={<IdeaCard item={item} live={live} settings={settings} onDeleteAsk={(it, snaps) => setDeleteAsk({ item: it, snapshots: snaps })} />}
+          top={<IdeaCard item={item} live={live} settings={settings} />}
           suggestions={production?.status === 'done' ? DONE_SUGGESTIONS.map(row => t(row)) : []}
           placeholder={running ? t('正在成稿，马上就好') : production?.status === 'done' ? t('想怎么改，直接说') : t('补充点想法，或者直接说要什么')}
           disabled={running}
