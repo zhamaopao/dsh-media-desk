@@ -6,9 +6,10 @@ import { lang, plural, setLanguagePreference, t } from './i18n.js'
 const BASE = 'media-desk/'
 
 let snapshot = {
+  // library：素材库弹窗开合，{ itemId } 表示打开主灵感 itemId 的素材库，null 关闭
   state: null, model: null, modelOk: null, modelError: null, canUndo: false, error: null,
   view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: true, studioDock: false, chatQuote: null, query: '', kindFilter: 'all', related: null,
-  live: {}, settings: null, settingsOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null,
+  live: {}, settings: null, settingsOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null, library: null,
 }
 const listeners = new Set()
 

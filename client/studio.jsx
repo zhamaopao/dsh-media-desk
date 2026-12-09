@@ -4,8 +4,8 @@ import { ChatPanel } from './chat.jsx'
 import { downloadCover } from './cover.js'
 import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveProduced, setDesk, toast, useDesk, watchProduction } from './desk.js'
 import { plural, t } from './i18n.js'
-import { Icon, IconButton } from './ui.jsx'
-import { SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, renderMarkdown, styleIcon, textLength, toLocalInput } from './util.js'
+import { Dialog, Icon, IconButton } from './ui.jsx'
+import { KIND_LABEL, SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, renderMarkdown, styleIcon, textLength, toLocalInput } from './util.js'
 
 const isBusy = asset => ['pending', 'running'].includes(asset?.status)
 
@@ -141,6 +141,12 @@ function IdeaCard({ item, live, settings }) {
             {STYLE_CATEGORIES.map(name => <optgroup key={name} label={t(name)}>{styles.filter(style => style.preset && style.category === name).map(style => <option key={style.id} value={style.id}>{styleIcon(style)} {style.name}</option>)}</optgroup>)}
           </select>
         </label>
+      ) : null}
+      {validSnapshots(item).length ? (
+        <button type="button" className="md-lib-btn" disabled={running} onClick={() => setDesk({ library: { itemId: item.id } })}>
+          <span>🗂️ {t('素材库')}</span>
+          <span className="md-lib-count">{t('{n} 条', { n: validSnapshots(item).length })}</span>
+        </button>
       ) : null}
       {canStart ? (
         <div className="md-go-row">
@@ -539,6 +545,90 @@ function Sheet({ item, live }) {
   )
 }
 
+// 快照有效性：新形态 = 全量 item 字段 + mergedAt；旧实验遗留 {id,title,at,images,kind} 无 mergedAt，跳过。
+const isSnapshotValid = m => m && typeof m.id === 'string' && typeof m.title === 'string' && typeof m.body === 'string' && typeof m.mergedAt === 'string'
+const validSnapshots = item => (Array.isArray(item?.merges) ? item.merges.filter(isSnapshotValid) : [])
+
+/** 素材库弹窗：主灵感已合并的灵感快照，可逐张拆出回画布。 */
+function MaterialLibrary() {
+  const library = useDesk(s => s.library)
+  const running = useDesk(s => s.state?.items.find(i => i.id === s.library?.itemId)?.production?.status === 'running')
+  const item = useDesk(s => s.state?.items.find(i => i.id === s.library?.itemId))
+  const snapshots = React.useMemo(() => validSnapshots(item), [item])
+  const [expanded, setExpanded] = React.useState(null)
+  // 条目被删/撤销掉时自动关闭；换条目时收起预览
+  React.useEffect(() => { if (library && !item) setDesk({ library: null }) }, [library, item])
+  React.useEffect(() => setExpanded(null), [library?.itemId])
+  if (!library || !item) return null
+  // Esc 分层：预览开着先收预览。Dialog 的捕获监听注册在先，stopPropagation 拦不住同一 target 上
+  // 已注册的它，必须用 stopImmediatePropagation 才能挡住，收掉预览后再按 Esc 才走 Dialog 关闭。
+  React.useEffect(() => {
+    if (!expanded) return undefined
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        setExpanded(null)
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [expanded])
+  const close = () => setDesk({ library: null })
+  const host = (url) => {
+    try { return new URL(url).hostname.replace(/^www\./, '') } catch { return null }
+  }
+  return (
+    <Dialog title={t('素材库')} onClose={close} width={720}>
+      <div className="md-lib">
+        <p className="md-lib-sub">{t('《{title}》已合并的灵感 · {n} 条', { title: item.title, n: snapshots.length })}</p>
+        <div className="md-lib-grid">
+          {snapshots.map((m) => {
+            const isOpen = expanded === m.id
+            const src = m.media?.src
+            const previewable = m.kind === 'image' || m.kind === 'video'
+            return (
+              <article key={m.id} className={`md-card kind-${m.kind ?? 'note'} md-lib-card ${isOpen ? 'is-open' : ''}`} onClick={() => setExpanded(open => (open === m.id ? null : m.id))}>
+                <span className="md-lib-meta">{fmtDate(m.mergedAt)}{t('并入')}</span>
+                {previewable && src ? (
+                  <div className="md-card-media">
+                    {m.kind === 'video'
+                      ? <video className="md-media" src={src} muted loop playsInline preload="metadata" onClick={e => e.stopPropagation()} />
+                      : <img className="md-media" src={src} alt={m.title} loading="lazy" draggable={false} referrerPolicy="no-referrer" onClick={e => e.stopPropagation()} />}
+                  </div>
+                ) : null}
+                {m.kind === 'note' || m.kind === 'quote' ? (
+                  <div className="md-card-note">
+                    <h3>{m.title}</h3>
+                    {m.body ? <p className={isOpen ? 'is-full' : ''}>{m.body}</p> : null}
+                  </div>
+                ) : (
+                  <div className="md-card-caption"><h3>{m.title}</h3></div>
+                )}
+                <footer className="md-card-foot">
+                  <span className="md-dot status-idea" />
+                  <span className="md-card-source">{m.kind === 'web' && m.url ? host(m.url) : m.source || t(KIND_LABEL[m.kind] ?? '笔记')}</span>
+                  <button
+                    type="button"
+                    className="md-btn is-small"
+                    disabled={running}
+                    style={{ marginLeft: 'auto', height: 22, padding: '0 8px' }}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: m.id }], { label: t('拆出灵感') })
+                    }}
+                  >{t('拆出')}</button>
+                </footer>
+              </article>
+            )
+          })}
+        </div>
+        <p className="md-lib-hint">{t('点卡片展开原文全文预览（只读）；「拆出」→ 该灵感回画布原位；Esc 关闭')}</p>
+      </div>
+    </Dialog>
+  )
+}
+
 const DONE_SUGGESTIONS = ['标题再短一点', '语气轻松一点', '开场再抓人一点', '封面大字更有冲击力']
 
 export function Studio() {
@@ -606,6 +696,7 @@ export function Studio() {
       </div>
       <button type="button" className="md-chat-toggle" aria-label={t('打开对话')} onClick={() => setDesk(s => ({ studioDock: !s.studioDock }))}><Icon name="chat" size={16} /></button>
       <Sheet key={item.id} item={item} live={live} />
+      <MaterialLibrary />
     </div>
   )
 }
