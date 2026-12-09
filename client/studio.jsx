@@ -669,7 +669,6 @@ function MaterialLibrary() {
             )
           })}
         </div>
-        <p className="md-lib-hint">{t('点卡片展开原文全文预览（只读）；视频悬浮播放、图片点击全屏查看；垃圾桶 → 从素材库移除（可勾选释放回画布）；Esc 关闭')}</p>
         {viewSnap ? (
           // 素材库全屏查看：单张图片。复用 .md-viewer 现有样式（快照无 production，只取其 image 层与文本层）
           <div className="md-viewer md-lib-viewer" onClick={() => setViewSnap(null)}>

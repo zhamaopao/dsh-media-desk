@@ -472,12 +472,12 @@ function Scatter() {
         <div onPointerDown={e => e.stopPropagation()}>
           <Dialog title={t('把《{a}》并进《{b}》？', { a: mergeSource.title, b: mergeTargetItem.title })} onClose={() => setMergeAsk(null)}>
             <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>
-              {t('《{b}》成稿时会一起参考《{a}》的内容。合并后《{a}》从画布收进《{b}》，随时可以在《{b}》的素材库里拆出来。', { a: mergeSource.title, b: mergeTargetItem.title })}
+              {t('合并后《{a}》收进《{b}》的素材库，随时可拆出。', { a: mergeSource.title, b: mergeTargetItem.title })}
             </p>
             <div className="md-form-foot">
               <span style={{ flex: 1 }} />
               <button type="button" className="md-btn" onClick={() => setMergeAsk(null)}>{t('取消')}</button>
-              <button type="button" className="md-btn is-primary" disabled={mergeBusy} onClick={confirmMerge}>{mergeBusy ? t('合并中…') : t('并进去')}</button>
+              <button type="button" className="md-btn is-primary" disabled={mergeBusy} onClick={confirmMerge}>{mergeBusy ? t('合并中…') : t('合并')}</button>
             </div>
           </Dialog>
         </div>
