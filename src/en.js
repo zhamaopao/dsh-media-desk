@@ -184,6 +184,12 @@ export const EN = {
   已清空全部示例数据: 'Cleared all sample data',
   '不支持的操作：{op}': 'Unsupported operation: {op}',
 
+  // 合并与拆出
+  '没有要合并的灵感': 'No ideas to merge',
+  '已发布的内容不能被合并': 'Published content can\'t be merged',
+  '把 {n} 条灵感并进《{title}》': 'Merged {n} ideas into "{title}"',
+  '把《{a}》拆出《{b}》': 'Unmerged "{a}" from "{b}"',
+
   // 状态
   灵感: 'Idea',
   大纲: 'Outline',
