@@ -632,7 +632,6 @@ function MaterialLibrary() {
                       ? <video className="md-media" src={src} autoPlay={hoverId === m.id} muted loop playsInline preload="metadata" onPlay={e => e.currentTarget.play().catch(() => {})} onPause={e => { e.currentTarget.pause(); e.currentTarget.currentTime = 0 }} onClick={e => e.stopPropagation()} />
                       : <img className="md-media" src={src} alt={m.title} loading="lazy" draggable={false} referrerPolicy="no-referrer" />}
                     {m.kind === 'video' ? <span className="md-card-play"><Icon name="play" size={12} fill /></span> : null}
-                    {m.kind === 'image' ? <span className="md-lib-zoom" title={t('点击查看大图')}><Icon name="eye" size={13} /></span> : null}
                   </div>
                 ) : null}
                 {m.kind === 'quote' ? (
@@ -658,11 +657,15 @@ function MaterialLibrary() {
         </div>
         <p className="md-lib-hint">{t('点卡片展开原文全文预览（只读）；视频悬浮播放、图片点击全屏查看；「拆出」→ 该灵感回到画布；Esc 关闭')}</p>
         {viewSnap ? (
-          // 素材库全屏查看：单张图片（快照无 production，不复用 Studio 的 Viewer）
-          <div className="md-lib-viewer" onClick={() => setViewSnap(null)}>
-            <img src={viewSnap.media?.src} alt={viewSnap.title} referrerPolicy="no-referrer" onClick={e => e.stopPropagation()} />
-            <p>{viewSnap.title}</p>
-            <button type="button" className="md-btn" onClick={() => setViewSnap(null)}>{t('关闭')}</button>
+          // 素材库全屏查看：单张图片。复用 .md-viewer 现有样式（快照无 production，只取其 image 层与文本层）
+          <div className="md-viewer md-lib-viewer" onClick={() => setViewSnap(null)}>
+            <div className="md-viewer-card" onClick={e => e.stopPropagation()}>
+              <div className="md-viewer-image"><img src={viewSnap.media?.src} alt={viewSnap.title} referrerPolicy="no-referrer" /></div>
+              <footer>
+                <div className="md-viewer-text"><b>{viewSnap.title}</b><span>{fmtDate(viewSnap.mergedAt)}{t('并入')}</span></div>
+                <button type="button" className="md-btn" onClick={() => setViewSnap(null)}>{t('关闭')}</button>
+              </footer>
+            </div>
           </div>
         ) : null}
       </div>
