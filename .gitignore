@@ -6,3 +6,5 @@ index.json.tmp
 
 # 二开工作区：架构/开发手册/菜谱/需求文档，不随仓库提交
 dev-docs/
+.superpowers/
+.claude/

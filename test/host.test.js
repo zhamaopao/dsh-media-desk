@@ -295,9 +295,9 @@ test('T02 settings.layout：合并兜底、clamp、缺字段回落、旧文件�
     assert.equal(layout.articleRatio, 70)
     await settings.update({ layout: { articleRatio: 52.7 } })
     assert.equal((await settings.read()).layout.articleRatio, 53)
-    // U5：边界值原样
-    await settings.update({ layout: { chatWidth: 480 } })
-    assert.equal((await settings.read()).layout.chatWidth, 480)
+    // U5：边界值原样（宽屏下动态上限由前端管，存储兜底放宽到 4000，合法大值不截断）
+    await settings.update({ layout: { chatWidth: 1200 } })
+    assert.equal((await settings.read()).layout.chatWidth, 1200)
     await settings.update({ layout: { chatWidth: 240 } })
     assert.equal((await settings.read()).layout.chatWidth, 240)
     // U3：缺字段回落（只存 1 个字段，其余取 DEFAULTS——update 合并语义保证）

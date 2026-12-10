@@ -7,7 +7,8 @@ import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProd
 import { plural, t } from './i18n.js'
 import { Dialog, Icon, IconButton } from './ui.jsx'
 
-import { KIND_LABEL, SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, renderMarkdown, styleIcon, textLength, toLocalInput } from './util.js'
+import { KIND_LABEL, SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, renderMarkdown, renderXhsArticle, styleIcon, textLength, toLocalInput } from './util.js'
+import { FlagText } from './ui.jsx'
 
 const isBusy = asset => ['pending', 'running'].includes(asset?.status)
 
@@ -37,6 +38,22 @@ function AutoText({ value, onCommit, className, label, disabled }) {
 
 function askAbout(label, text = '') {
   setDesk({ chatQuote: { label, text }, studioDock: true })
+}
+
+/** hero 大标题（T03）：展示态旗帜转图；双击进入 textarea 编辑，失焦提交（等价原 AutoText disabled 前/后行为）。 */
+function HeroTitle({ title, onCommit }) {
+  const [editing, setEditing] = React.useState(false)
+  const [draft, setDraft] = React.useState(title)
+  React.useEffect(() => setDraft(title), [title])
+  if (editing) {
+    return (
+      <textarea className="md-hero-title" aria-label={t('标题')} value={draft} autoFocus rows={1}
+        onChange={e => setDraft(e.target.value)}
+        onBlur={() => { setEditing(false); if (draft.trim() && draft !== title) onCommit(draft) }}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }} />
+    )
+  }
+  return <h1 className="md-hero-title" title={t('修改标题')} onDoubleClick={() => setEditing(true)}><FlagText text={title} /></h1>
 }
 
 /** 一张图。空的时候只有底色和淡淡的记号，不放文字。 */
@@ -190,7 +207,7 @@ function Stat({ icon, value, unit }) {
 }
 
 /** 主视觉：渐变底、大标题、数字，右边是视频封面和配图的拼贴。 */
-function HeroTile({ item, live, onView, onDeleteAsk, style }) {
+function HeroTile({ item, live, onView, onDeleteAsk, style, heroRef }) {
   const settings = useDesk(s => s.settings)
   const production = item.production
   const running = production?.status === 'running'
@@ -227,9 +244,15 @@ function HeroTile({ item, live, onView, onDeleteAsk, style }) {
   })
   const figures = images.length ? images : [null, null].slice(0, settings?.imageCount ?? 2)
   return (
-    <section className={`md-tile md-tile-hero ${running ? 'is-running' : ''}`} style={style}>
+    <section ref={heroRef} className={`md-tile md-tile-hero ${running ? 'is-running' : ''}`} style={style}>
       <div className="md-hero-copy">
-        <AutoText className={`md-hero-title ${production ? '' : 'is-idle'}`} label={t('标题')} value={title} disabled={!done} onCommit={next => dispatchOps([{ op: 'update_production', id: item.id, title: next }], { label: t('修改标题'), silent: true })} />
+        {done ? (
+          // T03：完成态标题旗帜转图（Windows Chrome 旗帜 emoji 显示字母对）。可编辑性保留：AutoText 仍是编辑通道——
+          // 加「编辑」入口在标题行尾会破坏 hero 布局；保持原 AutoText 的 disabled={!done} 语义不变，这里换成等价只读展示 + 双击临时回 textarea 编辑
+          <HeroTitle title={title} onCommit={next => dispatchOps([{ op: 'update_production', id: item.id, title: next }], { label: t('修改标题'), silent: true })} />
+        ) : (
+          <AutoText className={`md-hero-title ${production ? '' : 'is-idle'}`} label={t('标题')} value={title} onCommit={next => dispatchOps([{ op: 'update_production', id: item.id, title: next }], { label: t('修改标题'), silent: true })} />
+        )}
         <div className="md-hero-stats">
           {words ? <Stat icon="pen" value={words} unit={t('字', { s: plural(words, '', 's') })} /> : null}
           {shots.length ? <Stat icon="film" value={shots.length} unit={t('镜', { s: plural(shots.length, '', 's') })} /> : null}
@@ -276,6 +299,8 @@ function HeroTile({ item, live, onView, onDeleteAsk, style }) {
 
 /** 把配图插回文章：优先放到对应小标题那一节的末尾。 */
 function ArticleBody({ production, text, onView, proseClass = 'md-prose' }) {
+  const isXhs = proseClass.includes('is-article') && !xhsFallbackOn // T03：文章体裁走小红书渲染管线（CDN 失败全局回退）
+  const render = isXhs ? renderXhsArticle : renderMarkdown
   const sections = React.useMemo(() => text.split(/\n(?=##\s)/).map(part => ({ text: part, heading: /^##\s+(.+)/.exec(part)?.[1]?.trim() ?? '' })), [text])
   const images = production?.images ?? []
   const placed = React.useMemo(() => {
@@ -293,8 +318,8 @@ function ArticleBody({ production, text, onView, proseClass = 'md-prose' }) {
     <div className="md-article">
       {sections.map((section, index) => (
         <React.Fragment key={index}>
-          {/* renderMarkdown 会先转义，模型输出里的 HTML 不会执行 */}
-          <div className={proseClass} dangerouslySetInnerHTML={{ __html: renderMarkdown(section.text) }} />
+          {/* renderMarkdown/renderXhsArticle 均先转义再替换，模型输出里的 HTML 不会执行 */}
+          <div className={proseClass} dangerouslySetInnerHTML={{ __html: render(section.text) }} />
           {(placed.get(index) ?? []).map(({ image, i }) => (
             <figure key={i} className="md-article-figure">
               <Plate asset={image} alt={image.caption} onOpen={() => onView(`image:${i}`)} />
@@ -349,6 +374,8 @@ function ArticleTile({ item, live, open, onToggle, onView, tileRef }) {
   // 正在写和写好的稿子看它自己的体裁；还没写的看当前选的
   const chosen = useDesk(s => s.state.draftFormat)
   const isArticle = (production?.format ?? chosen) === 'article'
+  // T03：表情 CDN 不可达时全局回退纯文本渲染（XhsEmojiGuard 置位）
+  const xhsOff = isArticle && xhsFallbackOn
   const name = isArticle ? t('文章') : t('脚本')
   const heading = production?.title || item.title
   const proseClass = `md-prose ${isArticle ? 'is-article' : 'is-script'}`
@@ -369,8 +396,8 @@ function ArticleTile({ item, live, open, onToggle, onView, tileRef }) {
         <textarea className="md-article-edit" aria-label={name} value={draft} onChange={e => setDraft(e.target.value)} onBlur={save} />
       ) : text ? (
         <div className="md-article-scroll" ref={scroller} onMouseUp={onMouseUp} onScroll={() => setPicked(null)}>
-          <h1 className="md-article-title">{heading}</h1>
-          {open ? <ArticleBody production={production} text={text} onView={onView} proseClass={proseClass} /> : <div className={proseClass} dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }} />}
+          <h1 className="md-article-title"><FlagText text={heading} /></h1>
+          {open ? <ArticleBody production={production} text={text} onView={onView} proseClass={proseClass} /> : <div className={proseClass} dangerouslySetInnerHTML={{ __html: (isArticle && !xhsOff ? renderXhsArticle : renderMarkdown)(text) }} />}
         </div>
       ) : (
         <div className={`md-skeleton ${running ? '' : 'is-still'}`} aria-hidden="true">{Array.from({ length: 12 }, (_, i) => <i key={i} />)}</div>
@@ -382,9 +409,33 @@ function ArticleTile({ item, live, open, onToggle, onView, tileRef }) {
           window.getSelection()?.removeAllRanges()
         }}><Icon name="chat" size={12} />{t('让助手改这段')}</button>
       ) : null}
+      {isArticle && !xhsFallbackOn ? (
+        // T03 表情图加载失败（CDN 抖动/防盗链升级）→ 哨兵置全局回退，整块重渲为原文本，不破图
+        <XhsEmojiGuard />
+      ) : null}
       {words && streaming ? <span className="md-tile-foot">{t('{n} 字', { n: words, s: plural(words, '', 's') })}</span> : null}
     </>
   )
+}
+
+/** T03 表情图降级哨兵：捕获渲染区里小红书表情图的 error 事件（捕获阶段），
+ *  第 2 张失败即判定 CDN 不可用，置全局回退开关——ArticleTile/ArticleBody 据此切回纯文本渲染。 */
+let xhsEmojiFailed = 0
+let xhsFallbackOn = false
+function XhsEmojiGuard() {
+  React.useEffect(() => {
+    const onErr = (event) => {
+      if (!event.target?.classList?.contains('md-xhs-emoji')) return
+      xhsEmojiFailed += 1
+      if (xhsEmojiFailed >= 2) {
+        xhsFallbackOn = true
+        setDesk({}) // 广播一次全量订阅者重渲
+      }
+    }
+    window.addEventListener('error', onErr, true)
+    return () => window.removeEventListener('error', onErr, true)
+  }, [])
+  return null
 }
 
 function ShotsTile({ item, live, count, open, onToggle, onView }) {
@@ -412,16 +463,20 @@ function ShotsTile({ item, live, count, open, onToggle, onView }) {
           </>
         ) : null}
       </header>
-      <div className="md-shots" style={{ '--rows2': Math.ceil(cells.length / 2), '--rows3': Math.ceil(cells.length / 3) }}>
-        {cells.map((shot, index) => (
-          <figure key={index} className="md-shot">
-            <Plate asset={shot} paper alt={shot.visual} mark={String(shot.no ?? index + 1).padStart(2, '0')} onOpen={shot.src ? () => onView(`shot:${index}`) : undefined} onRetry={imageReady && item.production?.status === 'done' && shot.prompt !== undefined ? () => regenAsset(item.id, `shot:${index}`) : undefined} />
-            <figcaption>
-              <span className="md-shot-meta"><b>{String(shot.no ?? index + 1).padStart(2, '0')}</b>{shot.shot ? ` ${t(shot.shot)} · ${t('{n} 秒', { n: shot.seconds })}` : ''}</span>
-              <p>{shot.voice || shot.visual}</p>
-            </figcaption>
-          </figure>
-        ))}
+      {/* multicol（columns）需要自然高度才会正确分列——固定高 + overflow 的容器里列会横向溢出。
+          外层 .md-shots 只当滚动容器，内层 .md-shots-flow 自然高承載 columns */}
+      <div className="md-shots">
+        <div className="md-shots-flow">
+          {cells.map((shot, index) => (
+            <figure key={index} className="md-shot">
+              <Plate asset={shot} paper alt={shot.visual} mark={String(shot.no ?? index + 1).padStart(2, '0')} onOpen={shot.src ? () => onView(`shot:${index}`) : undefined} onRetry={imageReady && item.production?.status === 'done' && shot.prompt !== undefined ? () => regenAsset(item.id, `shot:${index}`) : undefined} />
+              <figcaption>
+                <span className="md-shot-meta"><b>{String(shot.no ?? index + 1).padStart(2, '0')}</b>{shot.shot ? ` ${t(shot.shot)} · ${t('{n} 秒', { n: shot.seconds })}` : ''}</span>
+                <p>{shot.voice || shot.visual}</p>
+              </figcaption>
+            </figure>
+          ))}
+        </div>
       </div>
     </>
   )
@@ -487,8 +542,21 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
   const [deleteAsk, setDeleteAsk] = React.useState(null) // { item, snapshots }
   const sheetRef = React.useRef(null)
   const [artEdge, setArtEdge] = React.useState(null) // article 格右缘 x（相对 Sheet），握把定位与换算基准
-  const effHero = liveLayout?.heroHeight ?? layout.heroHeight
+  const [sheetH, setSheetH] = React.useState(null) // Sheet 实测高，hero 动态上限基准
+  // hero 动态 max：下排保底 minmax 320 + bento gap 16 + sheet 上下 padding 20 + 余 6 = 362。
+  // T02 实测教训：只设 min 没有动态 max，hero 能拖到把下排挤出滚动条
+  const heroMax = sheetH ? Math.max(LAYOUT_LIMITS.heroHeight.min, sheetH - 362) : null
+  const effHero = Math.min(heroMax ?? Infinity, liveLayout?.heroHeight ?? layout.heroHeight)
   const effRatio = liveLayout?.articleRatio ?? layout.articleRatio
+  // 文章占比动态上界：由「分镜列 ≥ minmax 280px」反解。列宽 = (ratio/100)*(bentoW-16)，
+  // bentoW = Sheet 实宽（内减右 padding 10）。窗口窄时自动收紧，放不下两列时钳到最小占比。
+  const [bentoW, setBentoW] = React.useState(null)
+  const ratioMax = React.useMemo(() => {
+    if (!bentoW) return null
+    const avail = bentoW - 16
+    if (avail < 576) return LAYOUT_LIMITS.articleRatio.min
+    return Math.max(LAYOUT_LIMITS.articleRatio.min, Math.min(99, Math.round(((avail - 280) / avail) * 100)))
+  }, [bentoW])
   const bento = React.useRef(null)
   const tiles = React.useRef({})
   const articleRef = React.useRef(null)
@@ -531,13 +599,19 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
     const el = sheetRef.current
     if (!el || typeof ResizeObserver === 'undefined') return undefined
     const ro = new ResizeObserver(() => {
+      const box = el.getBoundingClientRect()
+      setSheetH(box.height)
+      setBentoW(bento.current?.getBoundingClientRect().width ?? null)
       const artR = articleRef.current?.getBoundingClientRect()
-      if (artR) setArtEdge(artR.right - el.getBoundingClientRect().left)
+      if (artR) setArtEdge(artR.right - box.left)
     })
     ro.observe(el)
     if (articleRef.current) {
+      const box = el.getBoundingClientRect()
+      setSheetH(box.height)
+      setBentoW(bento.current?.getBoundingClientRect().width ?? null)
       const artR = articleRef.current.getBoundingClientRect()
-      setArtEdge(artR.right - el.getBoundingClientRect().left)
+      setArtEdge(artR.right - box.left)
     }
     return () => ro.disconnect()
   }, [])
@@ -548,6 +622,31 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
     const el = sheetRef.current
     if (artR && el && !open) setArtEdge(artR.right - el.getBoundingClientRect().left)
   }, [effRatio, open, layout.chatWidth])
+  // T02 握把锚定：不像素微调——hero 线骑 hero 格底缘 + gap 半，article 线骑 article 格右缘 + gap 半，
+  // 都从真实 DOM 实测（布局引擎算出的真值），gap/边距再改也不会偏。居中偏移交给 CSS transform。
+  // 入场动画（md-rise translateY 8px）会污染实测——只测 offsetX/Y（transform 不影响 layout rect 的宽高位），
+  // 垂直量一律用「offsetTop 链」而不是 getBoundingClientRect：
+  const [heroLineY, setHeroLineY] = React.useState(null)
+  const [shotsRowBox, setShotsRowBox] = React.useState(null) // article 行 {top,height}，article 线垂直居中用
+  React.useLayoutEffect(() => {
+    const sheet = sheetRef.current
+    const hero = tiles.current.hero
+    const art = articleRef.current
+    if (!sheet || !hero || !art || open) return
+    const GAP = 16 // 与 .md-bento gap 保持一致（单一来源见 styles.css；此处只作锚定用）
+    // hero.offsetTop 相对 bento（offsetParent=有 position 的 bento）；bento 相对 sheet 由 padding-top 10 决定
+    const bentoTop = bento.current?.offsetTop ?? 10
+    setHeroLineY(hero.offsetTop + hero.offsetHeight + GAP / 2 + bentoTop)
+    setShotsRowBox({ top: art.offsetTop + bentoTop, height: art.offsetHeight })
+  }, [effHero, effRatio, open, layout.chatWidth, item?.id])
+  // 拖拽中的 ratio 若超出动态上界（窗口变窄），钳回合法值（落盘值保持不动，只影响渲染）
+  React.useEffect(() => {
+    if (ratioMax != null && effRatio > ratioMax) {
+      setLiveLayout(s => ({ ...(s ?? {}), articleRatio: ratioMax }))
+      commitLayout({ articleRatio: ratioMax })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ratioMax])
 
   React.useEffect(() => {
     if (!open) return undefined
@@ -568,10 +667,12 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
     },
     className: `md-tile md-tile-${name} ${open === name ? 'is-open' : ''}`,
   })
+  // hero 格没有 tile() 包装（直接 <HeroTile style>），ref 单独挂，供握把锚定实测
+  const heroTileRef = el => { tiles.current.hero = el }
   return (
     <div className="md-sheet" ref={sheetRef}>
-      <div className={`md-bento ${open ? 'has-open' : ''}`} ref={bento} style={{ gridTemplateColumns: `${effRatio}fr ${100 - effRatio}fr` }}>
-        <HeroTile item={item} live={live} onView={setViewing} onDeleteAsk={(it, snaps) => setDeleteAsk({ item: it, snapshots: snaps })} style={{ height: effHero }} />
+      <div className={`md-bento ${open ? 'has-open' : ''}`} ref={bento} style={{ gridTemplateRows: `${effHero}px minmax(320px, 1fr)`, gridTemplateColumns: `minmax(280px, ${effRatio}fr) minmax(280px, ${100 - effRatio}fr)`, gap: 16 }}>
+        <HeroTile item={item} live={live} onView={setViewing} onDeleteAsk={(it, snaps) => setDeleteAsk({ item: it, snapshots: snaps })} style={{ height: '100%' }} heroRef={heroTileRef} />
         <section {...tile('article')}>
           <ArticleTile item={item} live={live} open={open === 'article'} onToggle={() => toggle('article')} onView={setViewing} tileRef={articleRef} />
         </section>
@@ -579,34 +680,40 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
           <ShotsTile item={item} live={live} count={settings?.shotCount ?? 6} open={open === 'shots'} onToggle={() => toggle('shots')} onView={setViewing} />
         </section>
       </div>
-      {/* T02 三条握把：expand（has-open）时隐藏；hero/article 线坐标相对 Sheet。只设最小值（另一侧被邻格最小值挤住） */}
+      {/* T02 三条握把：expand（has-open）时隐藏；hero/article 线坐标相对 Sheet。min 保底 + 动态 max（Studio/Sheet 实测算出） */}
       {!open && layout ? (
         <>
-          {/* 中横线：hero 高度（下拉=hero 变高）。握把在 gap 中点：sheet padding-top 10 + hero 高 + gap 5 */}
+          {/* 中横线：hero 高度（下拉=hero 变高）。锚定 hero 格底缘实测坐标 + gap 半，CSS transform 居中 */}
           <Resizer
             kind="h"
             container=".md-sheet"
-            style={{ top: effHero + 15, left: '50%', marginLeft: -22 }}
+            style={{ top: heroLineY ?? effHero + 18, left: '50%', transform: 'translate(-50%, -50%)' }}
             min={LAYOUT_LIMITS.heroHeight.min}
+            max={heroMax}
             value={effHero}
-            toValue={(ev, box) => ev.clientY - box.top - 15}
+            toValue={(ev, box) => ev.clientY - box.top - 18}
             onChange={(v) => { onDragging(true); setLiveLayout(s => ({ ...(s ?? {}), heroHeight: Math.round(v) })); commitLayout({ heroHeight: Math.round(v) }) }}
-            onCommit={() => { onDragging(false); setLiveLayout(s => ({ ...s, heroHeight: undefined })) }}
+            onCommit={() => onDragging(false)}
           />
           {/* 右竖线：文章列占比（左拖=文章变宽）。grid 两列 `${ratio}fr ${100-ratio}fr`。
-              握把 left = artEdge + gap 半 5；toValue 用起点差分（可用宽不含 gap，与 fr 分配同口径） */}
+              水平锚定 article 格右缘实测坐标 + gap 半；垂直锚定 article 行实测中点。transform 居中 */}
           <Resizer
             kind="v"
             container=".md-sheet"
-            style={{ left: artEdge != null ? artEdge + 5 : '50%', top: '50%' }}
+            style={{
+              left: artEdge != null ? artEdge + 8 : '50%',
+              top: shotsRowBox ? shotsRowBox.top + shotsRowBox.height / 2 : '50%',
+              transform: 'translate(-50%, -50%)',
+            }}
             min={LAYOUT_LIMITS.articleRatio.min}
+            max={ratioMax}
             value={effRatio}
             toValue={(ev, box, start) => {
               const availW = Math.max(1, box.width - 20 - layout.chatWidth)
               return start.value + ((ev.clientX - start.clientX) / availW) * 100
             }}
             onChange={(ratio) => { onDragging(true); setLiveLayout(s => ({ ...(s ?? {}), articleRatio: Math.round(ratio) })); commitLayout({ articleRatio: Math.round(ratio) }) }}
-            onCommit={() => { onDragging(false); setLiveLayout(s => ({ ...s, articleRatio: undefined })); setArtEdge(null) }}
+            onCommit={() => onDragging(false)}
           />
         </>
       ) : null}
@@ -794,10 +901,11 @@ function MaterialLibrary() {
 const DONE_SUGGESTIONS = ['标题再短一点', '语气轻松一点', '开场再抓人一点', '封面大字更有冲击力']
 
 // ===== T02 自由布局：三条分隔线握把（设计见 features/T02-自由布局/DESIGN.md §2）=====
-// 用户拍板（2026-12-10）：只设最小值不设最大值（另一侧自然被其他格的最小宽挤住）；到界不变红
+// 用户拍板（2026-12-10）：静态只保底 min、到界不变红；但**必须有动态 max**（随窗口实测算出，
+// 见 Studio/Sheet 内 chatMax/heroMax）——实测教训：对话栏没有动态 max 时能拖到把稿面挤垮
 const LAYOUT_LIMITS = {
-  chatWidth: { min: 240, fallback: 320 },          // 对话栏最小宽；最大被稿面最小宽挤住
-  heroHeight: { min: 120, fallback: 200 },         // hero 最小高；最大被内容行最小高挤住
+  chatWidth: { min: 240, fallback: 320 },          // 对话栏最小宽；最大 = studio宽 − 稿面保底 580（动态）
+  heroHeight: { min: 120, fallback: 200 },         // hero 最小高；最大 = 稿面高 − 下排保底 350（动态）
   articleRatio: { min: 30, fallback: 51 },         // 文章列最小占比 30%；分镜列最小占比挤住上限（≤70）
 }
 const clampLayoutValue = (kind, v) => {
@@ -814,6 +922,8 @@ const clampLayoutValue = (kind, v) => {
 function Resizer({ kind = 'v', container = '.md-studio', style, min, max, value, toValue, onChange, onCommit }) {
   const [active, setActive] = React.useState(false)
   const ref = React.useRef(null)
+  // style.left/top 只是定位基准（骑线），自身居中由调用方 transform: translate(-50%,-50%) 完成
+  // ——注意 transform 会整体平移命中区，toValue 差分用指针位移不受影响
 
   const begin = (event) => {
     event.preventDefault()
@@ -868,7 +978,21 @@ export function Studio() {
   // T02：拖拽中的即时本地值（settings 落盘有 500ms 防抖，拖动跟随靠它——T01 教训：防抖值不能当渲染源）
   const [liveLayout, setLiveLayout] = React.useState(null) // 拖拽中 { chatWidth?/heroHeight?/articleRatio? }，松手后清空
   const eff = { ...layout, ...(liveLayout ?? {}) }
-  const chatWidth = clampLayoutValue('chatWidth', eff.chatWidth)
+  // 动态上限的基准：Studio 实测尺寸（T02 实测教训：只设 min 没有动态 max，对话栏能拖到把稿面挤垮）
+  const [studioSize, setStudioSize] = React.useState(null)
+  React.useEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === 'undefined') return undefined
+    const measure = () => { const b = el.getBoundingClientRect(); setStudioSize({ w: b.width, h: b.height }) }
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    measure()
+    return () => ro.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item?.id])
+  // 对话栏动态 max：稿面保底宽 592 = article/shots 两列各 280 + bento gap 16 + sheet 右 padding 10 + 余 6
+  const chatMax = studioSize ? Math.max(LAYOUT_LIMITS.chatWidth.min, studioSize.w - 592) : null
+  const chatWidth = Math.min(chatMax ?? Infinity, clampLayoutValue('chatWidth', eff.chatWidth))
   const heroHeight = clampLayoutValue('heroHeight', eff.heroHeight)
   const articleRatio = clampLayoutValue('articleRatio', eff.articleRatio)
   const production = item?.production
@@ -907,12 +1031,28 @@ export function Studio() {
 
   // 打开的这条被删掉或撤销掉时，退回灵感墙，不留空白页
   React.useEffect(() => { if (id && !item) closeItem() }, [id, item])
-  // T02 布局落盘防抖器（实例级，避免每次渲染重建定时器丢失待提交值）
+  // T02 布局落盘防抖器（实例级，避免每次渲染重建定时器丢失待提交值）。
+  // 松手不回弹的关键：liveLayout 保留到 saveLayout 真正落盘（settings 更新回流）后才清——
+  // 防抖 500ms 期间如果清空，eff 会跳回 settings 旧值造成视觉回弹（用户实测问题1）。
   const commitTimer = React.useRef(null)
+  const liveLayoutRef = React.useRef(liveLayout)
+  liveLayoutRef.current = liveLayout
   const commitLayout = React.useCallback((patch) => {
     clearTimeout(commitTimer.current)
     commitTimer.current = setTimeout(() => saveLayout(patch), 500)
   }, [])
+  // settings 更新回流后，清掉「已与 settings 一致」的 liveLayout 键（清掉不会回跳）
+  React.useEffect(() => {
+    if (!settings?.layout || !liveLayout) return
+    const settled = Object.keys(liveLayout).filter(k =>
+      liveLayout[k] !== undefined && settings.layout[k] !== undefined && Math.round(settings.layout[k]) === Math.round(liveLayout[k]))
+    if (!settled.length) return
+    setLiveLayout(s => {
+      const next = { ...s }
+      settled.forEach(k => { delete next[k] })
+      return next
+    })
+  }, [settings, liveLayout])
   if (!item) return null
   return (
     <div className={`md-studio ${chatOpen ? 'chat-open' : ''} ${dragging ? 'is-resizing' : ''}`} ref={ref} role="dialog" aria-label={t('灵感')}>
@@ -933,15 +1073,16 @@ export function Studio() {
         />
       </div>
       <button type="button" className="md-chat-toggle" aria-label={t('打开对话')} onClick={() => setDesk(s => ({ studioDock: !s.studioDock }))}><Icon name="chat" size={16} /></button>
-      {/* T02 左竖线握把：对话栏宽度（右拖=变宽）。坐标相对 Studio 根 */}
+      {/* T02 左竖线握把：对话栏宽度（右拖=变宽）。垂直居中于对话面板；坐标相对 Studio 根。
+          max 动态：稿面保底 580px（两列 minmax 280 + gap），拖到头即停，挤不垮稿面 */}
       <Resizer
         kind="v"
-        style={{ left: chatWidth, top: '50%' }}
+        style={{ left: chatWidth, top: '50%', transform: 'translate(-50%, -50%)' }}
         min={LAYOUT_LIMITS.chatWidth.min}
-        max={LAYOUT_LIMITS.chatWidth.max}
+        max={chatMax}
         value={chatWidth}
         onChange={(v) => { setDragging(true); setLiveLayout(s => ({ ...(s ?? {}), chatWidth: Math.round(v) })); commitLayout({ chatWidth: Math.round(v) }) }}
-        onCommit={() => { setDragging(false); setLiveLayout(null) }}
+        onCommit={() => setDragging(false)}
       />
       <Sheet key={item.id} item={item} live={live} layout={{ chatWidth, heroHeight, articleRatio }} liveLayout={liveLayout} setLiveLayout={setLiveLayout} onDragging={setDragging} commitLayout={commitLayout} />
       <MaterialLibrary />

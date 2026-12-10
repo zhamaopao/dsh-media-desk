@@ -329,7 +329,7 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 
 /* 稿面 */
 .md-sheet { position: relative; flex: 1; min-width: 0; min-height: 0; padding: 10px 10px 10px 0; container-type: size; overflow: hidden auto; }
-.md-bento { position: relative; height: 100%; display: grid; gap: 10px; grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "hero hero" "article shots"; }
+.md-bento { position: relative; height: 100%; display: grid; gap: 16px; grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "hero hero" "article shots"; }
 .md-tile { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: var(--r-xl); background: var(--card); box-shadow: var(--dsw-elevation-soft); transition: opacity .35s var(--ease), transform .45s cubic-bezier(.2, 1.2, .4, 1), filter .35s var(--ease); animation: md-rise .6s var(--ease) both; }
 .md-tile-article { grid-area: article; animation-delay: 70ms; }
 .md-tile-shots { grid-area: shots; animation-delay: 140ms; }
@@ -344,7 +344,7 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 .md-tile-foot { position: absolute; right: 14px; bottom: 10px; color: var(--ink3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 
 /* 主视觉：整块渐变底 */
-.md-tile-hero { grid-area: hero; flex-direction: row; align-items: stretch; gap: 20px; min-height: 216px; padding: 22px 24px; overflow: hidden; background:
+.md-tile-hero { grid-area: hero; flex-direction: row; align-items: stretch; gap: 20px; min-height: 120px; padding: 22px 24px; overflow: hidden; background:
   radial-gradient(55% 120% at 82% 8%, color-mix(in srgb, #c9b6f2 40%, transparent), transparent 70%),
   radial-gradient(45% 110% at 100% 92%, color-mix(in srgb, #f7b899 42%, transparent), transparent 72%),
   radial-gradient(50% 130% at 48% 118%, color-mix(in srgb, #a9cdf5 34%, transparent), transparent 70%),
@@ -419,23 +419,31 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 .md-pick { position: absolute; z-index: 4; transform: translate(-50%, calc(-100% - 6px)); display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px; border-radius: 999px; corner-shape: round; white-space: nowrap; font-size: 12px; animation: md-pop .3s cubic-bezier(.2, 1.3, .4, 1) both; }
 .md-root .md-pick { background: var(--primary); color: var(--on-primary); box-shadow: var(--dsw-elevation-prominent); }
 
-/* 分镜 */
-.md-shots { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(var(--rows2), minmax(0, 1fr)); gap: 12px; padding: 2px 16px 16px; }
-.md-shot { margin: 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.md-shot .md-plate { flex: 1; min-height: 0; }
+/* 分镜（T02 用户反馈 2026-12-10：改灵感墙同款 CSS columns 流式布局，图保原比例不裁切）。
+   multicol 需要自然高度才正确分列（固定高容器里列会横向溢出，用户实测 2026-12-10）——
+   外层 .md-shots 只做滚动容器，内层 .md-shots-flow 自然高承载 columns。
+   分镜格自身设 container：特窄（<340px）退成单列，列数随实际宽度收敛 */
+.md-tile-shots { container-type: inline-size; }
+.md-shots { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 4px 20px 20px; }
+.md-shots-flow { columns: 236px; column-gap: 14px; }
+@container (max-width: 340px) { .md-shots-flow { columns: 1; } }
+.md-shot { margin: 0 0 14px; break-inside: avoid; display: flex; flex-direction: column; }
+.md-shot .md-plate { flex: none; height: auto; min-height: 0; }
+.md-shot .md-plate img { height: auto; object-fit: contain; }
+.md-shot .md-plate:not(:has(img)) { aspect-ratio: 3 / 2; }
 .md-shot figcaption { flex: none; margin-top: 6px; }
 .md-shot-meta { display: block; color: var(--ink3); font-size: 11px; line-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .md-shot-meta b { font-family: var(--latin-serif); font-size: 13px; font-weight: 400; color: var(--ink); }
-.md-shot figcaption p { margin-top: 1px; font-size: 12px; line-height: 17px; height: 34px; color: var(--ink2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.md-tile-shots.is-open .md-shots { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(var(--rows3), minmax(0, 1fr)); gap: 16px 18px; padding: 2px 24px 24px; }
+.md-shot figcaption p { margin-top: 1px; font-size: 12px; line-height: 17px; color: var(--ink2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.md-tile-shots.is-open .md-shots { padding: 4px 24px 24px; }
+.md-tile-shots.is-open .md-shots-flow { columns: 280px; column-gap: 18px; }
 .md-tile-shots.is-open .md-shot-meta { font-size: 12.5px; line-height: 18px; }
 .md-tile-shots.is-open .md-shot-meta b { font-size: 16px; }
 .md-tile-shots.is-open .md-shot figcaption p { font-size: 13.5px; line-height: 20px; height: 40px; }
 
-/* 自适应：宽的时候分镜排成 3×2，窄或矮的时候整页滚动 */
+/* 自适应：窄或矮的时候整页滚动（分镜已是流式布局，无需换列规则） */
 @container (min-width: 1040px) {
   .md-bento { grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); }
-  .md-shots { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(var(--rows3), minmax(0, 1fr)); }
 }
 @container (max-width: 620px) {
   .md-tile-hero { flex-direction: column; gap: 14px; }
@@ -444,9 +452,9 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 @container (max-width: 620px) or (max-height: 620px) {
   .md-bento { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; grid-template-areas: "hero" "article" "shots"; }
   .md-tile-article { height: 480px; }
-  .md-shots { flex: none; grid-template-rows: none; grid-auto-rows: auto; }
   .md-tile-shots { overflow: visible; }
-  .md-shot .md-plate { flex: none; height: auto; aspect-ratio: 3 / 2; }
+  .md-shots { flex: none; overflow: visible; }
+  .md-shots-flow { columns: 1; }
 }
 
 /* 窗口太窄时，对话栏改成抽屉 */
@@ -893,10 +901,11 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-lib-hint { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink4, var(--ink3)); font-size: 11px; line-height: 17px; }
 
 /* —— T02 自由布局：三条分隔线握把 —— */
-/* 命中区（定位坐标由 studio.jsx 内联给）：仅握把附近响应，线的其余部分不响应——防误触 */
+/* 命中区（定位坐标由 studio.jsx 内联给）：仅握把附近响应，线的其余部分不响应——防误触。
+   居中一律用 transform: translate(-50%,-50%)（调用方内联），不再用负 margin（会与 transform 叠加双偏移） */
 .md-resizer { position: absolute; z-index: 20; display: flex; align-items: center; justify-content: center; border-radius: 999px; corner-shape: round; touch-action: none; }
-.md-resizer.is-v { width: 28px; height: 44px; margin-left: -14px; cursor: col-resize; }
-.md-resizer.is-h { width: 44px; height: 28px; margin-top: -14px; cursor: row-resize; }
+.md-resizer.is-v { width: 28px; height: 44px; cursor: col-resize; }
+.md-resizer.is-h { width: 44px; height: 28px; cursor: row-resize; }
 /* 可视条：平时半透明融入界面 */
 .md-resizer-bar { border-radius: 999px; corner-shape: round; background: var(--ink3); opacity: .35; transition: opacity .15s, transform .15s, background .15s; pointer-events: none; }
 .md-resizer.is-v .md-resizer-bar { width: 5px; height: 18px; }
@@ -927,7 +936,27 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-resizer .md-resizer-bar { transition: opacity .12s, transform .12s, background .12s; }
 .md-resizer:hover { box-shadow: none; }
 
-/* T02 最小尺寸保底（用户拍板只设最小不设最大，2026-12-10）：拖拽挤压时另一格不会被拖没 */
-.md-bento .md-tile-article { min-width: 280px; }
-.md-bento .md-tile-shots { min-width: 280px; }
-.md-bento .md-tile-hero { max-height: 60%; }
+/* T02 最小尺寸保底（用户拍板只设最小不设最大，2026-12-10）：拖拽挤压时另一格不会被拖没。
+   保底数值随 bento gap 10→16 同步上调（动态上限公式 studio.jsx 里同步改） */
+.md-bento .md-tile-article { min-width: 280px; min-height: 320px; }
+.md-bento .md-tile-shots { min-width: 280px; min-height: 320px; }
+.md-bento .md-tile-hero { height: 100%; }
+
+/* —— T03 文章卡片小红书样式 —— */
+/* 视觉纪律：颜色复用上游 token；唯一例外话题浅蓝 #c7daef（小红书 .tag 实抓值，外部先例注记）。
+   规格调研见 features/T03-小红书文章样式/README.md */
+.md-prose.is-article { font-size: 16px; line-height: 24px; }
+.md-root .md-article-scroll .md-prose.is-article { font-size: 16px; line-height: 24px; }
+.md-root .md-prose.is-article p { margin: 0 0 12px; }
+/* 国旗旗帜（T03 用户反馈）：Windows Chrome 对区域旗帜 emoji 一律渲染成两字母对（小红书页面也一样），
+   统一转 twemoji 旗帜小图（util.js xhsInline）。全局作用域：hero/卡片/内容/排期/复盘标题都接入 FlagText。
+   尺寸用 em 相对字号（大标题里旗帜随字号放大、小标题里缩小），与所在文字大小相称 */
+.md-root .md-xhs-flag { display: inline; width: 1.15em; height: 1.15em; margin: 0 2px; vertical-align: -0.15em; object-fit: contain; border-radius: 1px; }
+/* 普通 emoji（非旗帜）走系统字体，无需处理 */
+/* 表情行内小图：小红书 note-content-emoji 规格 16×16 margin 0 1px 基线混排 */
+.md-prose.is-article .md-xhs-emoji { display: inline; width: 16px; height: 16px; margin: 0 1px; vertical-align: baseline; object-fit: fill; border-radius: 0; }
+/* 话题标签：小红书 .tag 规格（无下划线浅蓝） */
+.md-prose.is-article .md-xhs-tag { color: #c7daef; }
+/* 放大态跟随上游放大逻辑，小红书观感保持 */
+.md-tile-article.is-open .md-prose.is-article { font-size: 16px; line-height: 27px; }
+.md-tile-article.is-open .md-prose.is-article .md-xhs-emoji { width: 18px; height: 18px; }

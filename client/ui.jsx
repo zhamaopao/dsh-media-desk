@@ -2,6 +2,14 @@
 import React from 'react'
 import { setDesk, undo, useDesk } from './desk.js'
 import { t } from './i18n.js'
+import { flagParts, flagUrl } from './util.js'
+
+/** 旗帜安全文本（T03 用户反馈扩展）：Windows Chrome 对区域旗帜 emoji（🇺🇸🇬🇧…）一律渲染两字母对，
+ *  全插件凡展示用户内容标题的字段都用它——旗帜转 twemoji 小图，其余原样。 */
+export function FlagText({ text }) {
+  if (!text || typeof text !== 'string' || !/[\u{1F1E6}-\u{1F1FF}]{2}/u.test(text)) return text
+  return flagParts(text).map((part, i) => (typeof part === 'string' ? part : <img key={i} className="md-xhs-flag" src={flagUrl(part.flag)} alt={part.flag} draggable={false} />))
+}
 
 const PATHS = {
   plus: 'M12 5v14M5 12h14',

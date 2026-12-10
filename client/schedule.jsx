@@ -3,7 +3,7 @@ import React from 'react'
 import { dispatchOps, openItem, useDesk } from './desk.js'
 import { lang, t, useLang } from './i18n.js'
 import { Stamp, useDayMap } from './stamps.jsx'
-import { IconButton } from './ui.jsx'
+import { FlagText, IconButton } from './ui.jsx'
 import { STATUS_LABEL, computeStreak, dayKey, displayItem, fmtDate, fmtTime, posterOf, relativeDay, unit } from './util.js'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -36,7 +36,7 @@ function Chip({ item }) {
   return (
     <button type="button" className={`md-cal-chip status-${item.status}`} draggable title={`${fmtTime(item.scheduledAt)} ${shown.title}`} onDragStart={event => startDrag(event, item.id)} onClick={() => openItem(item.id)}>
       <Thumb item={item} />
-      <span className="md-cal-chip-text"><time>{fmtTime(item.scheduledAt)}</time><span>{shown.title}</span></span>
+      <span className="md-cal-chip-text"><time>{fmtTime(item.scheduledAt)}</time><span><FlagText text={shown.title} /></span></span>
     </button>
   )
 }
@@ -128,7 +128,7 @@ function TrayCard({ item }) {
       <span className={`md-tray-cover ${poster ? '' : 'is-type'}`}>
         {poster ? <img src={poster} alt="" loading="lazy" draggable={false} /> : <b>{item.production?.coverText ?? shown.title}</b>}
       </span>
-      <span className="md-tray-title">{shown.title}</span>
+      <span className="md-tray-title"><FlagText text={shown.title} /></span>
     </button>
   )
 }
@@ -146,7 +146,7 @@ function Rail({ items }) {
         <button type="button" className="md-next" onClick={() => openItem(next.id)}>
           <span className="md-next-top"><span>{t('下一条')}</span><span>{relativeDay(next.scheduledAt)}</span></span>
           <b>{fmtTime(next.scheduledAt)}</b>
-          <p>{displayItem(next).title}</p>
+          <p><FlagText text={displayItem(next).title} /></p>
           <span className="md-next-foot">{next.platform ? `${t(next.platform)} · ` : ''}{t(STATUS_LABEL[next.status])} · {fmtDate(next.scheduledAt)}</span>
         </button>
       ) : null}
@@ -176,7 +176,7 @@ function Rail({ items }) {
             {ideas.map(item => (
               <button type="button" key={item.id} draggable className="md-tray-item" onDragStart={event => startDrag(event, item.id)} onClick={() => openItem(item.id)}>
                 <Thumb item={item} />
-                <span>{item.title}</span>
+                <span><FlagText text={item.title} /></span>
               </button>
             ))}
           </div>

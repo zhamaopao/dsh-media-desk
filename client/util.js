@@ -210,3 +210,88 @@ export function textLength(text) {
   return (text.match(/[\u4e00-\u9fff]|[A-Za-z0-9][A-Za-z0-9'’-]*/g) || []).length
 }
 
+
+// ===== T03 文章卡片小红书样式渲染 =====
+// 规格调研见 features/T03-小红书文章样式/README.md（小红书 note-content-emoji 实抓）。
+// 表情 = 行内 16px 小图（CDN 实测无防盗链，热链方案 B）；未收录占位符保持原文本不崩溃。
+export const XHS_EMOJI = {
+  啤酒: 'https://picasso-static.xiaohongshu.com/fe-platform/9e71d86b28f1ba48b58291b53bf6156810fb9377.png',
+  放大镜: 'https://picasso-static.xiaohongshu.com/fe-platform/257c99be653d2ccc3f25b7426aa1e5a269e85421.png',
+  清单: 'https://picasso-static.xiaohongshu.com/fe-platform/20eab20210e0958b0da33174b7f4606eca92b92b.png',
+  探店: 'https://picasso-static.xiaohongshu.com/fe-platform/b9dfa6d9e5cb81b2f0bdd77e14b1841608c03224.png',
+  打卡: 'https://picasso-static.xiaohongshu.com/fe-platform/89214fad0c95300ab58a96037fddafa0415d387e.png',
+  钱袋: 'https://picasso-static.xiaohongshu.com/fe-platform/026f431acf58d6d2a19963a68dbf70c53359eada.png',
+  红书: 'https://picasso-static.xiaohongshu.com/fe-platform/182d040c46942e0ba1c8eeb66bf7047dad751e72.png',
+  红色心形: 'https://picasso-static.xiaohongshu.com/fe-platform/d6125900d5de3969a1bb075e23d361c4bd78b0eb.png',
+  庆祝: 'https://picasso-static.xiaohongshu.com/fe-platform/51eab29d66493ab028e9a446c6c10fa606e1e412.png',
+  笑哭: 'https://picasso-static.xiaohongshu.com/fe-platform/b7c0498189d449e8f22946be494d6bad48eda5ab.png',
+}
+
+/** 旗帜 emoji → twemoji 小图 HTML（dangerouslySetInnerHTML 场景共享）。文本须已 escapeHtml。 */
+export function flagImgs(escaped) {
+  return escaped.replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, (flag) => {
+    const name = [...flag].map(ch => ch.codePointAt(0).toString(16)).join('-')
+    return `<img class="md-xhs-flag" src="${flagUrl(flag)}" alt="${flag}" draggable="false">`
+  })
+}
+
+/** React 文本节点用：把字符串按旗帜切成 (string | {flag}) 片段数组——旗帜片段由调用方渲染成
+ *  <img>（util.js 无 JSX，img 元素在 ui.jsx 的 <FlagText> 里统一产出）。 */
+export function flagParts(text) {
+  const parts = []
+  let last = 0
+  const re = /[\u{1F1E6}-\u{1F1FF}]{2}/gu
+  for (const m of String(text ?? '').matchAll(re)) {
+    if (m.index > last) parts.push(String(text).slice(last, m.index))
+    parts.push({ flag: m[0] })
+    last = m.index + m[0].length
+  }
+  if (last < String(text ?? '').length) parts.push(String(text).slice(last))
+  return parts
+}
+
+/** 旗帜片段的 twemoji URL（与 flagImgs 同源）。 */
+export function flagUrl(flag) {
+  const name = [...flag].map(ch => ch.codePointAt(0).toString(16)).join('-')
+  return `https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/72x72/${name}.png`
+}
+
+/** 小红书正文行内替换：表情占位符 → 小图；话题 #XX[话题]# → 标签。先转义再替换（同 renderMarkdown 安全顺序）。 */
+function xhsInline(escaped) {
+  return escaped
+    .replace(/\[([^\[\]<>&]{1,10})R\]/g, (m, name) => {
+      const url = XHS_EMOJI[name]
+      return url ? `<img class="md-xhs-emoji" src="${url}" alt="${m}" draggable="false">` : m
+    })
+    // 国旗旗帜：Windows Chrome 对区域旗帜 emoji 一律渲染成两字母对（小红书页面也不例外，实测截图），
+    // 显示成「GB/US」反而歧义——统一替换为 twemoji 旗帜小图（jdecked/twemoji CDN，实测可达）。
+    .replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, (flag) => {
+      const name = [...flag].map(ch => ch.codePointAt(0).toString(16)).join('-')
+      return `<img class="md-xhs-flag" src="https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/72x72/${name}.png" alt="${flag}" draggable="false">`
+    })
+    .replace(/#([^#\n]{1,30})\[话题\]#/g, '<span class="md-xhs-tag">#$1</span>')
+}
+
+/** 文章体裁专用渲染（T03）：小红书笔记观感——纯文本 + 换行保留 + 表情小图 + 话题标签。
+ *  保留 ## 小节标题（模型自加的层级，利于阅读）；引用行沿用 blockquote。与 renderMarkdown（脚本体裁）互不影响。 */
+export function renderXhsArticle(source) {
+  const lines = source.split('\n')
+  const out = []
+  let i = 0
+  while (i < lines.length) {
+    if (/^\s*$/.test(lines[i])) { i += 1; continue }
+    const heading = /^#{1,4}\s+(.*)$/.exec(lines[i])
+    if (heading) { out.push(`<h2>${xhsInline(escapeHtml(heading[1]))}</h2>`); i += 1; continue }
+    if (/^>\s?/.test(lines[i])) {
+      const quote = []
+      while (i < lines.length && /^>\s?/.test(lines[i])) { quote.push(xhsInline(escapeHtml(lines[i].replace(/^>\s?/, '')))); i += 1 }
+      out.push(`<blockquote>${quote.join('<br>')}</blockquote>`)
+      continue
+    }
+    const para = []
+    while (i < lines.length && !/^\s*$/.test(lines[i]) && !/^#{1,4}\s/.test(lines[i]) && !/^>\s?/.test(lines[i])) { para.push(xhsInline(escapeHtml(lines[i]))); i += 1 }
+    if (para.length) out.push(`<p>${para.join('<br>')}</p>`)
+    else { out.push(`<p>${xhsInline(escapeHtml(lines[i]))}</p>`); i += 1 }
+  }
+  return out.join('')
+}

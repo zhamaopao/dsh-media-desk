@@ -1,7 +1,7 @@
 // 内容管理：看板和表格是同一份数据的两种看法。
 import React from 'react'
 import { dispatchOps, openItem, setDesk, useDesk } from './desk.js'
-import { Empty, Icon, Segmented } from './ui.jsx'
+import { Empty, FlagText, Icon, Segmented } from './ui.jsx'
 import { plural, t, useLang } from './i18n.js'
 import { KIND_LABEL, STATUSES, STATUS_LABEL, displayItem, fmtWhen, posterOf, relativeDay } from './util.js'
 
@@ -33,7 +33,7 @@ function BoardCard({ item: raw }) {
       }}
     >
       {poster ? <img src={poster} alt="" loading="lazy" draggable={false} /> : null}
-      <strong>{item.title}</strong>
+      <strong><FlagText text={item.title} /></strong>
       <span className="md-board-meta">
         {item.platform ? <span>{t(item.platform)}</span> : null}
         {item.scheduledAt && item.status !== 'published' ? <span className="is-time">{relativeDay(item.scheduledAt)}</span> : null}
@@ -126,7 +126,7 @@ function Table({ items }) {
               <tr key={item.id} onClick={() => openItem(item.id)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter') openItem(item.id) }}>
                 <td className="md-table-title">
                   <span className="md-thumb">{poster ? <img src={poster} alt="" loading="lazy" /> : <span>{item.title.slice(0, 1)}</span>}</span>
-                  <span><strong>{item.title}</strong><small>{item.parentId ? `${t('分支')} · ` : ''}{t(KIND_LABEL[item.kind])}{item.source ? ` · ${item.source}` : ''}</small></span>
+                  <span><strong><FlagText text={item.title} /></strong><small>{item.parentId ? `${t('分支')} · ` : ''}{t(KIND_LABEL[item.kind])}{item.source ? ` · ${item.source}` : ''}</small></span>
                 </td>
                 <td><span className={`md-status status-${item.status}`}>{t(STATUS_LABEL[item.status])}</span></td>
                 <td>{item.platform ? t(item.platform) : '—'}</td>

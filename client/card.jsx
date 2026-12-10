@@ -2,7 +2,7 @@
 import React from 'react'
 import { setDesk } from './desk.js'
 import { t } from './i18n.js'
-import { Icon } from './ui.jsx'
+import { FlagText, Icon } from './ui.jsx'
 import { KIND_LABEL, STATUS_LABEL, displayItem, hash, relativeDay } from './util.js'
 
 export function Media({ item, autoPlay = false, controls = false, onFirstFrame }) {
@@ -66,15 +66,15 @@ export function Card({ item: raw, onOpen }) {
       ) : null}
 
       {item.kind === 'quote' ? (
-        <blockquote className="md-card-quote">{item.title}</blockquote>
+        <blockquote className="md-card-quote"><FlagText text={item.title} /></blockquote>
       ) : item.kind === 'note' ? (
         <div className="md-card-note">
           {item.rel ? <span className="md-card-rel">{item.rel}</span> : null}
-          <h3>{item.title}</h3>
+          <h3><FlagText text={item.title} /></h3>
           {item.body ? <p className={lines ? 'is-ruled' : ''}>{item.body}</p> : null}
         </div>
       ) : (
-        <div className="md-card-caption"><h3>{item.title}</h3></div>
+        <div className="md-card-caption"><h3><FlagText text={item.title} /></h3></div>
       )}
 
       <footer className="md-card-foot">

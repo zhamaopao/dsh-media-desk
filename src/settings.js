@@ -13,8 +13,8 @@ const DEFAULTS = {
   imageCount: 2,
   shotCount: 6,
   language: 'auto',
-  // 工作区布局偏好（T02）：三条分隔线比例，全局一套。heroHeight 存储只保底 120-400，
-  // 运行时上限「稿面 50%」由前端动态 clamp（随窗口变化，不落盘）
+  // 工作区布局偏好（T02）：三条分隔线比例，全局一套。存储只做兜底 clamp（宽屏/高分屏下合法值能落盘），
+  // 真正的动态上限（稿面保底宽/高）由前端按窗口实测算，不落盘
   layout: { chatWidth: 320, heroHeight: 200, articleRatio: 51 },
 }
 
@@ -23,12 +23,13 @@ function clamp(value, min, max, fallback) {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback
 }
 
-/** 布局偏好兜底：任意输入 → 合法的三字段对象（T02）。 */
+/** 布局偏好兜底：任意输入 → 合法的三字段对象（T02）。上限只做粗兜底（防脏数据），
+ *  真正的动态上限随窗口在前端算——宽屏下拖出的 1000px+ chatWidth 是合法值，不能在这里截掉。 */
 function clampLayout(saved) {
   if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return structuredClone(DEFAULTS.layout)
   return {
-    chatWidth: clamp(saved.chatWidth, 240, 480, DEFAULTS.layout.chatWidth),
-    heroHeight: clamp(saved.heroHeight, 120, 400, DEFAULTS.layout.heroHeight),
+    chatWidth: clamp(saved.chatWidth, 240, 4000, DEFAULTS.layout.chatWidth),
+    heroHeight: clamp(saved.heroHeight, 120, 2000, DEFAULTS.layout.heroHeight),
     articleRatio: clamp(saved.articleRatio, 30, 70, DEFAULTS.layout.articleRatio),
   }
 }

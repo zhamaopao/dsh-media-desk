@@ -4,7 +4,7 @@ import { dispatchOps, fetchInsights, learnSkills, openItem, setDesk, toast, useD
 import { ConnectDialog } from './connect.jsx'
 import { EN } from './en/index.js'
 import { lang, plural, t, useLang } from './i18n.js'
-import { Icon, Segmented } from './ui.jsx'
+import { FlagText, Icon, Segmented } from './ui.jsx'
 const clip = (text, n) => (text.length > n ? `${text.slice(0, n).trimEnd()}…` : text)
 import { PLATFORMS, compact, platformChoices, displayItem, fmtDate, posterOf, dayKey } from './util.js'
 
@@ -204,7 +204,7 @@ export function InsightsView() {
           <div className="md-hero-copy">
             <h1 className="md-i-line">
               <b>{count(data.published, '1 条内容', '{n} 条内容')}</b> {t('带来了')} <b>{hasViews ? t(plural(data.views, '1 次播放', '{n} 次播放'), { n: compact(data.views) }) : t(plural(data.engaged, '1 次互动', '{n} 次互动'), { n: compact(data.engaged) })}</b>{best ? t('，') : t('。')}
-              {best ? <><br />{t('表现最好的是')} {heroPic ? <img className="md-inline-pic" src={heroPic} alt="" draggable={false} /> : null} <b>{clip(best.title, lang() === 'en' ? 30 : 14)}</b>{t('。')}</> : null}
+              {best ? <><br />{t('表现最好的是')} {heroPic ? <img className="md-inline-pic" src={heroPic} alt="" draggable={false} /> : null} <b><FlagText text={clip(best.title, lang() === 'en' ? 30 : 14)} /></b>{t('。')}</> : null}
             </h1>
             {actions}
           </div>
@@ -257,7 +257,7 @@ export function InsightsView() {
                   <button type="button" onClick={() => openItem(row.id)}>
                     <span className="md-top-rank">{index + 1}</span>
                     <span className="md-thumb">{poster ? <img src={poster} alt="" loading="lazy" /> : null}</span>
-                    <span className="md-top-title"><strong>{row.title}</strong><small>{t(row.platform)} · {t('{likes} 赞 · {saves} 收藏', { likes: compact(row.likes), saves: compact(row.saves) })}</small></span>
+                    <span className="md-top-title"><strong><FlagText text={row.title} /></strong><small>{t(row.platform)} · {t('{likes} 赞 · {saves} 收藏', { likes: compact(row.likes), saves: compact(row.saves) })}</small></span>
                     <b>{row.views ? compact(row.views) : t(plural(row.engaged, '1 互动', '{n} 互动'), { n: compact(row.engaged) })}</b>
                   </button>
                 </li>
