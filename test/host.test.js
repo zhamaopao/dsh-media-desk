@@ -274,6 +274,48 @@ test('Settings 权限 600，密钥不外泄，空密钥不覆盖', async () => {
   }
 })
 
+test('T02 settings.layout：合并兜底、clamp、缺字段回落、旧文件兼容', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-layout-'))
+  try {
+    const settings = new Settings(dir)
+    // U6：旧 settings.json（无 layout 键，直接写文件模拟）读回自动补 DEFAULTS.layout
+    await settings.update({ generateImages: false })
+    assert.deepEqual(await settings.read().then(s => s.layout), { chatWidth: 320, heroHeight: 200, articleRatio: 51 })
+    // U1：update 合并 layout 且不影响既有键
+    await settings.update({ layout: { chatWidth: 400 } })
+    const after = await settings.read()
+    assert.equal(after.layout.chatWidth, 400)
+    assert.equal(after.layout.heroHeight, 200)
+    assert.equal(after.generateImages, false)
+    // U2：clamp 兜底（下界/非数字/上界/取整）
+    await settings.update({ layout: { chatWidth: 100, heroHeight: 'abc', articleRatio: 90 } })
+    let layout = (await settings.read()).layout
+    assert.equal(layout.chatWidth, 240)
+    assert.equal(layout.heroHeight, 200)
+    assert.equal(layout.articleRatio, 70)
+    await settings.update({ layout: { articleRatio: 52.7 } })
+    assert.equal((await settings.read()).layout.articleRatio, 53)
+    // U5：边界值原样
+    await settings.update({ layout: { chatWidth: 480 } })
+    assert.equal((await settings.read()).layout.chatWidth, 480)
+    await settings.update({ layout: { chatWidth: 240 } })
+    assert.equal((await settings.read()).layout.chatWidth, 240)
+    // U3：缺字段回落（只存 1 个字段，其余取 DEFAULTS——update 合并语义保证）
+    await settings.update({ layout: { heroHeight: 300 } })
+    layout = (await settings.read()).layout
+    assert.equal(layout.heroHeight, 300)
+    assert.equal(layout.chatWidth, 240)
+    assert.equal(layout.articleRatio, 53)
+    // U4：publicSettings 透传 layout 且不含 apiKey
+    await settings.update({ image: { apiKey: 'sk-abcdefgh1234' } })
+    const open = publicSettings(await settings.read())
+    assert.equal(open.layout.chatWidth, 240)
+    assert.ok(!JSON.stringify(open).includes('abcdefgh'))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('normalizePlan 丢弃多余字段并按设置截断', () => {
   const plan = normalizePlan({ title: 'T', cover: 'c', images: [{ prompt: 'a', evil: 1 }, { prompt: 'b' }, { prompt: 'c' }], shots: [{ prompt: 'x', seconds: 999 }, 'bad', null] }, { imageCount: 2, shotCount: 6 }, 'fallback')
   assert.equal(plan.images.length, 2)

@@ -13,11 +13,24 @@ const DEFAULTS = {
   imageCount: 2,
   shotCount: 6,
   language: 'auto',
+  // 工作区布局偏好（T02）：三条分隔线比例，全局一套。heroHeight 存储只保底 120-400，
+  // 运行时上限「稿面 50%」由前端动态 clamp（随窗口变化，不落盘）
+  layout: { chatWidth: 320, heroHeight: 200, articleRatio: 51 },
 }
 
 function clamp(value, min, max, fallback) {
   const n = Number(value)
   return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback
+}
+
+/** 布局偏好兜底：任意输入 → 合法的三字段对象（T02）。 */
+function clampLayout(saved) {
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return structuredClone(DEFAULTS.layout)
+  return {
+    chatWidth: clamp(saved.chatWidth, 240, 480, DEFAULTS.layout.chatWidth),
+    heroHeight: clamp(saved.heroHeight, 120, 400, DEFAULTS.layout.heroHeight),
+    articleRatio: clamp(saved.articleRatio, 30, 70, DEFAULTS.layout.articleRatio),
+  }
 }
 
 export class Settings {
@@ -30,7 +43,7 @@ export class Settings {
     // 每次都读文件：桌面版和 Web 版可能同时运行
     try {
       const saved = JSON.parse(await readFile(this.file, 'utf8'))
-      this.value = { ...DEFAULTS, ...saved, image: { ...DEFAULTS.image, ...saved.image }, assistant: { ...DEFAULTS.assistant, ...(saved.assistant ?? {}) } }
+      this.value = { ...DEFAULTS, ...saved, image: { ...DEFAULTS.image, ...saved.image }, assistant: { ...DEFAULTS.assistant, ...(saved.assistant ?? {}) }, layout: clampLayout(saved.layout) }
     } catch (err) {
       if (err.code !== 'ENOENT') throw err
       this.value = structuredClone(DEFAULTS)
@@ -104,6 +117,7 @@ export class Settings {
     if (patch.imageCount !== undefined) next.imageCount = clamp(patch.imageCount, 0, 4, current.imageCount)
     if (['auto', 'zh', 'en'].includes(patch.language)) next.language = patch.language
     if (patch.shotCount !== undefined) next.shotCount = clamp(patch.shotCount, 0, 12, current.shotCount)
+    if (patch.layout !== undefined) next.layout = clampLayout({ ...current.layout, ...patch.layout })
     const tmp = `${this.file}.${process.pid}.tmp`
     await writeFile(tmp, JSON.stringify(next, null, 2), { mode: 0o600 })
     await chmod(tmp, 0o600)
