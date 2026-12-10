@@ -917,3 +917,6 @@ button.md-receipt:hover { transform: translateX(2px); }
 /* 隐藏场景（格子放大/窄屏单列/抽屉态左竖线）：T4 加 is-hidden 类 */
 .md-resizer.is-hidden { display: none; }
 .md-root.is-narrow .md-resizer { display: none; }
+/* T02：拖拽中禁文本选择（studio 根加 is-resizing 临时类） */
+.md-studio.is-resizing { user-select: none; }
+.md-studio.is-resizing .md-chat, .md-studio.is-resizing .md-sheet { pointer-events: none; }

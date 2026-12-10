@@ -3,7 +3,7 @@ import React from 'react'
 import { ChatPanel } from './chat.jsx'
 import { downloadCover } from './cover.js'
 import { Media } from './card.jsx'
-import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveProduced, setDesk, toast, useDesk, watchProduction } from './desk.js'
+import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveLayout, saveProduced, setDesk, toast, useDesk, watchProduction } from './desk.js'
 import { plural, t } from './i18n.js'
 import { Dialog, Icon, IconButton } from './ui.jsx'
 
@@ -190,7 +190,7 @@ function Stat({ icon, value, unit }) {
 }
 
 /** 主视觉：渐变底、大标题、数字，右边是视频封面和配图的拼贴。 */
-function HeroTile({ item, live, onView, onDeleteAsk }) {
+function HeroTile({ item, live, onView, onDeleteAsk, style }) {
   const settings = useDesk(s => s.settings)
   const production = item.production
   const running = production?.status === 'running'
@@ -227,7 +227,7 @@ function HeroTile({ item, live, onView, onDeleteAsk }) {
   })
   const figures = images.length ? images : [null, null].slice(0, settings?.imageCount ?? 2)
   return (
-    <section className={`md-tile md-tile-hero ${running ? 'is-running' : ''}`}>
+    <section className={`md-tile md-tile-hero ${running ? 'is-running' : ''}`} style={style}>
       <div className="md-hero-copy">
         <AutoText className={`md-hero-title ${production ? '' : 'is-idle'}`} label={t('标题')} value={title} disabled={!done} onCommit={next => dispatchOps([{ op: 'update_production', id: item.id, title: next }], { label: t('修改标题'), silent: true })} />
         <div className="md-hero-stats">
@@ -480,11 +480,13 @@ function Viewer({ item, target, onChange, onClose }) {
   )
 }
 
-function Sheet({ item, live }) {
+function Sheet({ item, live, layout, onDragging, commitLayout }) {
   const settings = useDesk(s => s.settings)
   const [open, setOpen] = React.useState(null)
   const [viewing, setViewing] = React.useState(null)
   const [deleteAsk, setDeleteAsk] = React.useState(null) // { item, snapshots }
+  const sheetRef = React.useRef(null)
+  const [sheetH, setSheetH] = React.useState(0)
   const bento = React.useRef(null)
   const tiles = React.useRef({})
   const articleRef = React.useRef(null)
@@ -522,6 +524,15 @@ function Sheet({ item, live }) {
     tiles.current[open]?.animate([origin.current, { left: '0px', top: '0px', width: `${box.width}px`, height: `${box.height}px` }], { duration: SPRING_SOFT.duration, easing: SPRING_SOFT.easing })
   }, [open])
 
+  // T02：稿面高度实时跟踪（hero 上限 = 稿面 50%，随窗口变）
+  React.useEffect(() => {
+    const el = sheetRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return undefined
+    const ro = new ResizeObserver(() => setSheetH(el.clientHeight))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
   React.useEffect(() => {
     if (!open) return undefined
     const onKey = (event) => {
@@ -542,16 +553,41 @@ function Sheet({ item, live }) {
     className: `md-tile md-tile-${name} ${open === name ? 'is-open' : ''}`,
   })
   return (
-    <div className="md-sheet">
+    <div className="md-sheet" ref={sheetRef}>
       <div className={`md-bento ${open ? 'has-open' : ''}`} ref={bento}>
-        <HeroTile item={item} live={live} onView={setViewing} onDeleteAsk={(it, snaps) => setDeleteAsk({ item: it, snapshots: snaps })} />
-        <section {...tile('article')}>
+        <HeroTile item={item} live={live} onView={setViewing} onDeleteAsk={(it, snaps) => setDeleteAsk({ item: it, snapshots: snaps })} style={{ height: layout.heroHeight }} />
+        <section {...tile('article')} style={{ width: `${layout.articleRatio}%` }}>
           <ArticleTile item={item} live={live} open={open === 'article'} onToggle={() => toggle('article')} onView={setViewing} tileRef={articleRef} />
         </section>
         <section {...tile('shots')}>
           <ShotsTile item={item} live={live} count={settings?.shotCount ?? 6} open={open === 'shots'} onToggle={() => toggle('shots')} onView={setViewing} />
         </section>
       </div>
+      {/* T02 三条握把：expand（has-open）时隐藏；坐标全部相对 Sheet。min/max 的换算见 DESIGN §2.3 */}
+      {!open && layout ? (
+        <>
+          {/* 中横线：hero 高度（下拉=hero 变高）。上限 = 稿面 50%（动态） */}
+          <Resizer
+            kind="h"
+            style={{ top: layout.heroHeight + 5, left: '50%', marginLeft: -22 }}
+            min={LAYOUT_LIMITS.heroHeight.min}
+            max={Math.min(LAYOUT_LIMITS.heroHeight.max, Math.floor((sheetH || 600) * 0.5))}
+            value={layout.heroHeight}
+            onChange={(v) => { onDragging(true); commitLayout({ heroHeight: Math.round(v) }) }}
+            onCommit={() => onDragging(false)}
+          />
+          {/* 右竖线：文章列占比（左拖=文章变宽）。把 px 换算回占比：占比×稿面宽 = 握把x - chatWidth */}
+          <Resizer
+            kind="v"
+            style={{ left: `calc(${layout.chatWidth}px + (100% - ${layout.chatWidth}px - 20px) * ${layout.articleRatio / 100} + 10px)`, top: '50%' }}
+            min={LAYOUT_LIMITS.articleRatio.min}
+            max={LAYOUT_LIMITS.articleRatio.max}
+            value={layout.articleRatio}
+            onChange={(ratio) => { onDragging(true); commitLayout({ articleRatio: Math.round(ratio) }) }}
+            onCommit={() => onDragging(false)}
+          />
+        </>
+      ) : null}
       {viewing ? <Viewer item={item} target={viewing} onChange={setViewing} onClose={() => setViewing(null)} /> : null}
       {deleteAsk ? (
         // 删除含合并素材的主灵感：警告级联删除 + 确认/取消两钮（释放通道只在素材库弹窗，这里没有「释放为灵感」）
@@ -735,6 +771,77 @@ function MaterialLibrary() {
 
 const DONE_SUGGESTIONS = ['标题再短一点', '语气轻松一点', '开场再抓人一点', '封面大字更有冲击力']
 
+// ===== T02 自由布局：三条分隔线握把（设计见 features/T02-自由布局/DESIGN.md §2）=====
+const LAYOUT_LIMITS = {
+  chatWidth: { min: 240, max: 480, fallback: 320 },
+  heroHeight: { min: 120, max: 400, fallback: 200 },   // 存储上限；运行时再 clamp 到稿面 50%
+  articleRatio: { min: 30, max: 70, fallback: 51 },
+}
+const clampLayoutValue = (kind, v) => {
+  const { min, max, fallback } = LAYOUT_LIMITS[kind]
+  const n = Number(v)
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback
+}
+
+/** 单条分隔线握把：命中区 + 可视条 + 提示线。拖拽中实时 onChange，松手 onCommit（防抖在调用侧）。 */
+function Resizer({ kind = 'v', style, min, max, value, onChange, onCommit, hidden }) {
+  const [state, setState] = React.useState('idle') // idle | hover | active
+  const [atLimit, setAtLimit] = React.useState(false)
+  const ref = React.useRef(null)
+  const hintRef = React.useRef(null)
+  const rectRef = React.useRef(null)
+
+  const begin = (event) => {
+    event.preventDefault()
+    const el = ref.current
+    if (!el) return
+    el.setPointerCapture(event.pointerId)
+    rectRef.current = el.closest('.md-studio').getBoundingClientRect()
+    setState('active')
+    hintRef.current?.classList.add('is-active')
+    const move = (ev) => {
+      const box = rectRef.current
+      // 方向语义：拖哪边哪边变宽。竖线 v 由调用方给定坐标轴（chat=水平 / article=水平 / hero=垂直）
+      const raw = kind === 'h'
+        ? ev.clientY - box.top - 10                       // hero：握把在 hero 底边，减 content-row padding 半份
+        : ev.clientX - box.left
+      const clamped = Math.min(max, Math.max(min, raw))
+      setAtLimit(raw !== clamped)
+      onChange(clamped)
+    }
+    const up = (ev) => {
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', up)
+      setState('idle')
+      setAtLimit(false)
+      hintRef.current?.classList.remove('is-active')
+      onCommit?.()
+    }
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', up)
+  }
+
+  return (
+    <>
+      <span
+        ref={ref}
+        role="separator"
+        aria-orientation={kind === 'h' ? 'horizontal' : 'vertical'}
+        className={`md-resizer ${kind === 'h' ? 'is-h' : 'is-v'} ${state === 'active' ? 'is-active' : ''} ${atLimit ? 'at-limit' : ''} ${hidden ? 'is-hidden' : ''}`}
+        style={style}
+        onPointerDown={begin}
+        onPointerEnter={() => { setState(s => s === 'active' ? s : 'hover'); hintRef.current?.classList.add('is-on') }}
+        onPointerLeave={() => { setState(s => s === 'active' ? s : 'idle'); hintRef.current?.classList.remove('is-on') }}
+      >
+        <span className="md-resizer-bar" />
+      </span>
+      <span ref={hintRef} className={`md-resizer-hint ${kind === 'h' ? 'is-h' : 'is-v'}`} style={style} aria-hidden="true" />
+    </>
+  )
+}
+
 export function Studio() {
   const id = useDesk(s => s.focusId)
   const item = useDesk(s => s.state?.items.find(i => i.id === s.focusId))
@@ -743,6 +850,11 @@ export function Studio() {
   const settings = useDesk(s => s.settings)
   const chatOpen = useDesk(s => s.studioDock)
   const ref = React.useRef(null)
+  const [dragging, setDragging] = React.useState(false) // 拖拽中禁文本选择
+  const layout = settings?.layout ?? {}
+  const chatWidth = clampLayoutValue('chatWidth', layout.chatWidth)
+  const heroHeight = clampLayoutValue('heroHeight', layout.heroHeight)
+  const articleRatio = clampLayoutValue('articleRatio', layout.articleRatio)
   const production = item?.production
   const running = production?.status === 'running'
   const watching = running || [production?.cover, ...(production?.images ?? []), ...(production?.shots ?? [])].some(isBusy)
@@ -779,10 +891,16 @@ export function Studio() {
 
   // 打开的这条被删掉或撤销掉时，退回灵感墙，不留空白页
   React.useEffect(() => { if (id && !item) closeItem() }, [id, item])
+  // T02 布局落盘防抖器（实例级，避免每次渲染重建定时器丢失待提交值）
+  const commitTimer = React.useRef(null)
+  const commitLayout = React.useCallback((patch) => {
+    clearTimeout(commitTimer.current)
+    commitTimer.current = setTimeout(() => saveLayout(patch), 500)
+  }, [])
   if (!item) return null
   return (
-    <div className={`md-studio ${chatOpen ? 'chat-open' : ''}`} ref={ref} role="dialog" aria-label={t('灵感')}>
-      <div className="md-studio-chat">
+    <div className={`md-studio ${chatOpen ? 'chat-open' : ''} ${dragging ? 'is-resizing' : ''}`} ref={ref} role="dialog" aria-label={t('灵感')}>
+      <div className="md-studio-chat" style={{ width: chatWidth }}>
         <ChatPanel
           itemId={item.id}
           head={(
@@ -799,7 +917,17 @@ export function Studio() {
         />
       </div>
       <button type="button" className="md-chat-toggle" aria-label={t('打开对话')} onClick={() => setDesk(s => ({ studioDock: !s.studioDock }))}><Icon name="chat" size={16} /></button>
-      <Sheet key={item.id} item={item} live={live} />
+      {/* T02 左竖线握把：对话栏宽度（右拖=变宽）。坐标相对 Studio 根 */}
+      <Resizer
+        kind="v"
+        style={{ left: chatWidth, top: '50%' }}
+        min={LAYOUT_LIMITS.chatWidth.min}
+        max={LAYOUT_LIMITS.chatWidth.max}
+        value={chatWidth}
+        onChange={(v) => { setDragging(true); commitLayout({ chatWidth: Math.round(v) }) }}
+        onCommit={() => setDragging(false)}
+      />
+      <Sheet key={item.id} item={item} live={live} layout={{ chatWidth, heroHeight, articleRatio }} onDragging={setDragging} commitLayout={commitLayout} />
       <MaterialLibrary />
     </div>
   )

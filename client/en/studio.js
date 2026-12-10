@@ -228,7 +228,6 @@ export const STUDIO = {
   '释放素材库的 {n} 条灵感': 'Release {n} ideas from the library',
   '合并灵感': 'Merge ideas',
   '把《{a}》并进《{b}》？': 'Merge “{a}” into “{b}”?',
-  '合并后《{a}》收进《{b}》的素材库，随时可拆出。': 'After merging, “{a}” moves into “{b}”’s library — unmerge any time.',
   '合并中…': 'Merging…',
   '合并': 'Merge',
   '已并 {n} 条灵感：{titles}': '{n} ideas merged: {titles}',
