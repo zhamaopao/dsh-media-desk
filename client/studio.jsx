@@ -487,6 +487,7 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
   const [deleteAsk, setDeleteAsk] = React.useState(null) // { item, snapshots }
   const sheetRef = React.useRef(null)
   const [sheetH, setSheetH] = React.useState(0)
+  const [artEdge, setArtEdge] = React.useState(null) // article 格右缘 x（相对 Sheet），握把定位与换算基准
   const effHero = liveLayout?.heroHeight ?? layout.heroHeight
   const effRatio = liveLayout?.articleRatio ?? layout.articleRatio
   const bento = React.useRef(null)
@@ -530,10 +531,21 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
   React.useEffect(() => {
     const el = sheetRef.current
     if (!el || typeof ResizeObserver === 'undefined') return undefined
-    const ro = new ResizeObserver(() => setSheetH(el.clientHeight))
+    const ro = new ResizeObserver(() => {
+      setSheetH(el.clientHeight)
+      const artR = articleRef.current?.getBoundingClientRect()
+      if (artR) setArtEdge(artR.right - el.getBoundingClientRect().left)
+    })
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
+
+  // article 格右缘变化（ratio 拖动/内容变化）时同步握把位置
+  React.useLayoutEffect(() => {
+    const artR = articleRef.current?.getBoundingClientRect()
+    const el = sheetRef.current
+    if (artR && el && !open) setArtEdge(artR.right - el.getBoundingClientRect().left)
+  }, [effRatio, open, layout.chatWidth])
 
   React.useEffect(() => {
     if (!open) return undefined
@@ -556,9 +568,9 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
   })
   return (
     <div className="md-sheet" ref={sheetRef}>
-      <div className={`md-bento ${open ? 'has-open' : ''}`} ref={bento}>
+      <div className={`md-bento ${open ? 'has-open' : ''}`} ref={bento} style={{ gridTemplateColumns: `${effRatio}fr ${100 - effRatio}fr` }}>
         <HeroTile item={item} live={live} onView={setViewing} onDeleteAsk={(it, snaps) => setDeleteAsk({ item: it, snapshots: snaps })} style={{ height: effHero }} />
-        <section {...tile('article')} style={{ width: `calc((100% - 20px) * ${effRatio / 100} + 5px)` }}>
+        <section {...tile('article')}>
           <ArticleTile item={item} live={live} open={open === 'article'} onToggle={() => toggle('article')} onView={setViewing} tileRef={articleRef} />
         </section>
         <section {...tile('shots')}>
@@ -580,20 +592,26 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
             onChange={(v) => { onDragging(true); setLiveLayout(s => ({ ...(s ?? {}), heroHeight: Math.round(v) })); commitLayout({ heroHeight: Math.round(v) }) }}
             onCommit={() => { onDragging(false); setLiveLayout(s => ({ ...s, heroHeight: undefined })) }}
           />
-          {/* 右竖线：文章列占比（左拖=文章变宽）。articleRatio% 是「减去左右 gap 后的可用宽度」的占比 */}
+          {/* 右竖线：文章列占比（左拖=文章变宽）。grid 两列 `${ratio}fr ${100-ratio}fr`。
+              握把定位：articleRef 右缘实时读（layoutEffect 后同步），比 calc 公式可靠（fr 分配含 gap 微差） */}
           <Resizer
             kind="v"
             container=".md-sheet"
-            style={{ left: `calc(${layout.chatWidth + 10}px + (100% - ${layout.chatWidth + 20}px) * ${effRatio / 100} + 5px)`, top: '50%' }}
+            style={{ left: artEdge != null ? artEdge : '50%', top: '50%' }}
             min={LAYOUT_LIMITS.articleRatio.min}
             max={LAYOUT_LIMITS.articleRatio.max}
             value={effRatio}
             toValue={(ev, box) => {
-              const contentW = box.width - 20
-              return ((ev.clientX - box.left - 10 - layout.chatWidth - 5) / Math.max(1, contentW - layout.chatWidth)) * 100
+              const artR = articleRef.current?.getBoundingClientRect()
+              const artW = artR ? artR.width : 0
+              const availW = Math.max(1, box.width - 20 - layout.chatWidth)
+              // 从拖动位置反推新 article 宽 = 旧宽 + (鼠标x - 旧握把x)，再换算占比
+              const base = artEdge != null ? artEdge : artR?.right ?? 0
+              const newArtW = artW + (ev.clientX - box.left - base)
+              return Math.min(100 - 30, Math.max(30, (newArtW / availW) * 100))
             }}
             onChange={(ratio) => { onDragging(true); setLiveLayout(s => ({ ...(s ?? {}), articleRatio: Math.round(ratio) })); commitLayout({ articleRatio: Math.round(ratio) }) }}
-            onCommit={() => { onDragging(false); setLiveLayout(s => ({ ...s, articleRatio: undefined })) }}
+            onCommit={() => { onDragging(false); setLiveLayout(s => ({ ...s, articleRatio: undefined })); setArtEdge(null) }}
           />
         </>
       ) : null}
