@@ -566,23 +566,28 @@ function Sheet({ item, live, layout, onDragging, commitLayout }) {
       {/* T02 三条握把：expand（has-open）时隐藏；坐标全部相对 Sheet。min/max 的换算见 DESIGN §2.3 */}
       {!open && layout ? (
         <>
-          {/* 中横线：hero 高度（下拉=hero 变高）。上限 = 稿面 50%（动态） */}
+          {/* 中横线：hero 高度（下拉=hero 变高）。上限 = 稿面 50%（动态）。toValue 补回 bento gap 10px 的偏移 */}
           <Resizer
             kind="h"
             style={{ top: layout.heroHeight + 5, left: '50%', marginLeft: -22 }}
             min={LAYOUT_LIMITS.heroHeight.min}
             max={Math.min(LAYOUT_LIMITS.heroHeight.max, Math.floor((sheetH || 600) * 0.5))}
             value={layout.heroHeight}
+            toValue={(ev, box) => ev.clientY - box.top - 5}
             onChange={(v) => { onDragging(true); commitLayout({ heroHeight: Math.round(v) }) }}
             onCommit={() => onDragging(false)}
           />
-          {/* 右竖线：文章列占比（左拖=文章变宽）。把 px 换算回占比：占比×稿面宽 = 握把x - chatWidth */}
+          {/* 右竖线：文章列占比（左拖=文章变宽）。坐标→占比换算经 toValue：占比×可用宽 = 握把x - chatWidth - 10 */}
           <Resizer
             kind="v"
             style={{ left: `calc(${layout.chatWidth}px + (100% - ${layout.chatWidth}px - 20px) * ${layout.articleRatio / 100} + 10px)`, top: '50%' }}
             min={LAYOUT_LIMITS.articleRatio.min}
             max={LAYOUT_LIMITS.articleRatio.max}
             value={layout.articleRatio}
+            toValue={(ev, box) => {
+              const chatW = parseFloat(sheetRef.current?.querySelector('.md-studio-chat')?.style?.width) || layout.chatWidth
+              return ((ev.clientX - box.left - chatW - 10) / Math.max(1, box.width - chatW - 20)) * 100
+            }}
             onChange={(ratio) => { onDragging(true); commitLayout({ articleRatio: Math.round(ratio) }) }}
             onCommit={() => onDragging(false)}
           />
@@ -783,8 +788,9 @@ const clampLayoutValue = (kind, v) => {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback
 }
 
-/** 单条分隔线握把：命中区 + 可视条 + 提示线。拖拽中实时 onChange，松手 onCommit（防抖在调用侧）。 */
-function Resizer({ kind = 'v', style, min, max, value, onChange, onCommit, hidden }) {
+/** 单条分隔线握把：命中区 + 可视条 + 提示线。拖拽中实时 onChange，松手 onCommit（防抖在调用侧）。
+ *  toValue：把指针事件坐标换算成业务值（如文章占比的 px→%），缺省直传原值。 */
+function Resizer({ kind = 'v', style, min, max, value, toValue, onChange, onCommit, hidden }) {
   const [state, setState] = React.useState('idle') // idle | hover | active
   const [atLimit, setAtLimit] = React.useState(false)
   const ref = React.useRef(null)
@@ -795,16 +801,17 @@ function Resizer({ kind = 'v', style, min, max, value, onChange, onCommit, hidde
     event.preventDefault()
     const el = ref.current
     if (!el) return
-    el.setPointerCapture(event.pointerId)
+    try { el.setPointerCapture(event.pointerId) } catch { /* 合成事件无活动指针时忽略（真实鼠标总是可用） */ }
     rectRef.current = el.closest('.md-studio').getBoundingClientRect()
     setState('active')
     hintRef.current?.classList.add('is-active')
     const move = (ev) => {
       const box = rectRef.current
-      // 方向语义：拖哪边哪边变宽。竖线 v 由调用方给定坐标轴（chat=水平 / article=水平 / hero=垂直）
-      const raw = kind === 'h'
-        ? ev.clientY - box.top - 10                       // hero：握把在 hero 底边，减 content-row padding 半份
-        : ev.clientX - box.left
+      const raw = toValue
+        ? toValue(ev, box)                                // 业务值换算（文章占比 px→% 等）由调用方定义
+        : kind === 'h'
+          ? ev.clientY - box.top - 10                     // hero：握把在 hero 底边，减 content-row padding 半份
+          : ev.clientX - box.left
       const clamped = Math.min(max, Math.max(min, raw))
       setAtLimit(raw !== clamped)
       onChange(clamped)
