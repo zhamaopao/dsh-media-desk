@@ -920,3 +920,9 @@ button.md-receipt:hover { transform: translateX(2px); }
 /* T02：拖拽中禁文本选择（studio 根加 is-resizing 临时类） */
 .md-studio.is-resizing { user-select: none; }
 .md-studio.is-resizing .md-chat, .md-studio.is-resizing .md-sheet { pointer-events: none; }
+
+/* T02 握把视觉修订（用户反馈 2026-12-10）：可视条加长、hover 无边框直接放大、不再整线渲染 */
+.md-resizer.is-v .md-resizer-bar { width: 5px; height: 28px; }
+.md-resizer.is-h .md-resizer-bar { width: 28px; height: 5px; }
+.md-resizer .md-resizer-bar { transition: opacity .12s, transform .12s, background .12s; }
+.md-resizer:hover { box-shadow: none; }
