@@ -706,7 +706,7 @@ function MaterialLibrary() {
                   : <img src={viewSnap.media?.src} alt={viewSnap.title} referrerPolicy="no-referrer" />}
               </div>
               <footer>
-                <div className="md-viewer-text"><b>{viewSnap.title}</b><span>{fmtDate(viewSnap.mergedAt)}{t('并入')}</span></div>
+                <div className="md-viewer-text"><b>{viewSnap.title}</b>{viewSnap.mergedAt ? <span>{fmtDate(viewSnap.mergedAt)}{t('并入')}</span> : null}</div>
               </footer>
             </div>
           </div>
