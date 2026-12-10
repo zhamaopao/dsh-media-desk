@@ -556,22 +556,18 @@ function Sheet({ item, live }) {
       {deleteAsk ? (
         // 删除主灵感确认（与素材库移除确认同款）：Dialog 裸渲染两按钮，无「取消」钮，右上 × 即取消
         <Dialog title={t('是否删除？')} onClose={() => setDeleteAsk(null)} width={400}>
-          <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>{t('《{title}》与其素材库的 {n} 条已合并灵感将一并删除：删除前先把它们释放回画布，还是一并删除？', { title: deleteAsk.item.title.slice(0, 16), n: deleteAsk.snapshots.length })}</p>
+          <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>{t('《{title}》素材库里的 {n} 条已合并灵感会一起删除，不可恢复。', { title: deleteAsk.item.title.slice(0, 16), n: deleteAsk.snapshots.length })}</p>
           <div className="md-form-foot" style={{ marginTop: 0 }}>
             <span style={{ flex: 1 }} />
             <button type="button" className="md-btn is-danger" onClick={() => {
               dispatchOps([{ op: 'delete_item', id: deleteAsk.item.id }], { label: t('删除《{title}》', { title: deleteAsk.item.title.slice(0, 10) }) })
               setDeleteAsk(null)
               closeItem()
-            }}>{t('删除')}</button>
+            }}>{t('全部删除')}</button>
             <button type="button" className="md-btn is-primary" onClick={() => {
-              // 先逐张拆出（快照回画布），再删主条目——同一批 ops，一次撤销可整体还原
-              dispatchOps([
-                ...deleteAsk.snapshots.map(m => ({ op: 'unmerge', id: deleteAsk.item.id, snapshotId: m.id })),
-                { op: 'delete_item', id: deleteAsk.item.id },
-              ], { label: t('释放并删除《{title}》', { title: deleteAsk.item.title.slice(0, 10) }) })
+              // 只拆不删：N 条快照拆回画布，主灵感保留（变成空素材库的普通灵感）；要还原去素材库再合并
+              dispatchOps(deleteAsk.snapshots.map(m => ({ op: 'unmerge', id: deleteAsk.item.id, snapshotId: m.id })), { label: t('释放素材库的 {n} 条灵感', { n: deleteAsk.snapshots.length }) })
               setDeleteAsk(null)
-              closeItem()
             }}>{t('释放为灵感')}</button>
           </div>
         </Dialog>
