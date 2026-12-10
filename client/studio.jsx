@@ -593,7 +593,7 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
             onCommit={() => { onDragging(false); setLiveLayout(s => ({ ...s, heroHeight: undefined })) }}
           />
           {/* 右竖线：文章列占比（左拖=文章变宽）。grid 两列 `${ratio}fr ${100-ratio}fr`。
-              握把定位：articleRef 右缘实时读（layoutEffect 后同步），比 calc 公式可靠（fr 分配含 gap 微差） */}
+              toValue 用起点差分：起点值 + (鼠标位移 / 可用宽 × 100)。可用宽 = bento 内容宽 - chatWidth（均不含 gap，与 fr 分配同口径） */}
           <Resizer
             kind="v"
             container=".md-sheet"
@@ -601,14 +601,9 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
             min={LAYOUT_LIMITS.articleRatio.min}
             max={LAYOUT_LIMITS.articleRatio.max}
             value={effRatio}
-            toValue={(ev, box) => {
-              const artR = articleRef.current?.getBoundingClientRect()
-              const artW = artR ? artR.width : 0
+            toValue={(ev, box, start) => {
               const availW = Math.max(1, box.width - 20 - layout.chatWidth)
-              // 从拖动位置反推新 article 宽 = 旧宽 + (鼠标x - 旧握把x)，再换算占比
-              const base = artEdge != null ? artEdge : artR?.right ?? 0
-              const newArtW = artW + (ev.clientX - box.left - base)
-              return Math.min(100 - 30, Math.max(30, (newArtW / availW) * 100))
+              return start.value + ((ev.clientX - start.clientX) / availW) * 100
             }}
             onChange={(ratio) => { onDragging(true); setLiveLayout(s => ({ ...(s ?? {}), articleRatio: Math.round(ratio) })); commitLayout({ articleRatio: Math.round(ratio) }) }}
             onCommit={() => { onDragging(false); setLiveLayout(s => ({ ...s, articleRatio: undefined })); setArtEdge(null) }}
@@ -812,7 +807,8 @@ const clampLayoutValue = (kind, v) => {
 
 /** 单条分隔线握把：命中区 + 可视条。拖拽中实时 onChange（调用方即时渲染），松手 onCommit 落盘。
  *  container：坐标参照容器（chat 线用 .md-studio，hero/article 线用 .md-sheet）；
- *  toValue：把指针事件换算成业务值（如文章占比 px→%），由调用方定义坐标语义。 */
+ *  toValue(ev, box, start)：把指针事件换算成业务值。start = { value, clientX, clientY }（按下瞬间快照）——
+ *  一律用「起点值 + 指针位移」纯差分，禁止逐帧读 DOM 重算（布局随拖动变化会累积漂移，T02 实测教训）。 */
 function Resizer({ kind = 'v', container = '.md-studio', style, min, max, value, toValue, onChange, onCommit }) {
   const [active, setActive] = React.useState(false)
   const [atLimit, setAtLimit] = React.useState(false)
@@ -824,9 +820,12 @@ function Resizer({ kind = 'v', container = '.md-studio', style, min, max, value,
     if (!el) return
     try { el.setPointerCapture(event.pointerId) } catch { /* 合成事件无活动指针时忽略（真实鼠标总是可用） */ }
     const box = el.closest(container).getBoundingClientRect()
+    const start = { value, clientX: event.clientX, clientY: event.clientY }
     setActive(true)
     const move = (ev) => {
-      const raw = toValue(ev, box)
+      const raw = toValue ? toValue(ev, box, start) : (kind === 'h'
+        ? start.value + (ev.clientY - start.clientY)
+        : start.value + (ev.clientX - start.clientX))
       const clamped = Math.min(max, Math.max(min, raw))
       setAtLimit(raw !== clamped)
       onChange(clamped)
