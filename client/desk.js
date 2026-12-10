@@ -175,6 +175,20 @@ export async function saveAssistant(assistant) {
   }
 }
 
+/** 把工作区布局比例写入 settings（T02）。partial 形如 { chatWidth } / { heroHeight } / { articleRatio }，
+ *  与现有 layout 合并后整对象提交。防抖 500ms 在调用侧（Resizer 的 onCommit），这里不防抖。 */
+export async function saveLayout(partial) {
+  try {
+    const current = snapshot.settings?.layout ?? {}
+    const settings = await request('settings', { layout: { ...current, ...partial } })
+    setDesk({ settings })
+    return settings
+  } catch (err) {
+    report(err)
+    return null
+  }
+}
+
 export async function testImage(payload) {
   try {
     const settings = await request('settings', payload)
