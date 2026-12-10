@@ -891,3 +891,29 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-lib-viewer-close { position: absolute; top: 10px; right: 10px; z-index: 2; display: inline-flex; }
 .md-lib-viewer-close .md-icon-btn { width: 28px; height: 28px; border-radius: var(--r-sm); }
 .md-lib-hint { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink4, var(--ink3)); font-size: 11px; line-height: 17px; }
+
+/* —— T02 自由布局：三条分隔线握把 —— */
+/* 命中区（定位坐标由 studio.jsx 内联给）：仅握把附近响应，线的其余部分不响应——防误触 */
+.md-resizer { position: absolute; z-index: 20; display: flex; align-items: center; justify-content: center; border-radius: 999px; corner-shape: round; touch-action: none; }
+.md-resizer.is-v { width: 28px; height: 44px; margin-left: -14px; cursor: col-resize; }
+.md-resizer.is-h { width: 44px; height: 28px; margin-top: -14px; cursor: row-resize; }
+/* 可视条：平时半透明融入界面 */
+.md-resizer-bar { border-radius: 999px; corner-shape: round; background: var(--ink3); opacity: .35; transition: opacity .15s, transform .15s, background .15s; pointer-events: none; }
+.md-resizer.is-v .md-resizer-bar { width: 5px; height: 18px; }
+.md-resizer.is-h .md-resizer-bar { width: 18px; height: 5px; }
+/* 悬停：全亮 + 放大 + 底浮起 */
+.md-resizer:hover .md-resizer-bar, .md-resizer.is-active .md-resizer-bar { opacity: 1; transform: scale(1.15); background: var(--ink2); }
+.md-resizer:hover { box-shadow: var(--dsw-elevation-soft); }
+/* 拖拽中：主色 */
+.md-resizer.is-active .md-resizer-bar { background: var(--primary); }
+/* 到边界卡住：红（复用上游 .md-btn.is-danger 同款 #d13c35，styles.css:99） */
+.md-resizer.at-limit .md-resizer-bar { background: #d13c35; opacity: .9; }
+/* 提示线：沿线淡显 1px（显隐由 studio.jsx 加 is-on/is-active 类） */
+.md-resizer-hint { position: absolute; z-index: 19; background: var(--primary); opacity: 0; transition: opacity .2s; pointer-events: none; }
+.md-resizer-hint.is-v { width: 1px; }
+.md-resizer-hint.is-h { height: 1px; }
+.md-resizer-hint.is-on { opacity: .4; }
+.md-resizer-hint.is-active { opacity: .7; }
+/* 隐藏场景（格子放大/窄屏单列/抽屉态左竖线）：T4 加 is-hidden 类 */
+.md-resizer.is-hidden { display: none; }
+.md-root.is-narrow .md-resizer { display: none; }
