@@ -907,7 +907,7 @@ button.md-receipt:hover { transform: translateX(2px); }
 /* 拖拽中：主色 */
 .md-resizer.is-active .md-resizer-bar { background: var(--primary); }
 /* 到边界卡住：红（复用上游 .md-btn.is-danger 同款 #d13c35，styles.css:99） */
-.md-resizer.at-limit .md-resizer-bar { background: #d13c35; opacity: .9; }
+/* at-limit 红态已取消（用户拍板 2026-12-10）*/
 /* 提示线：沿线淡显 1px（显隐由 studio.jsx 加 is-on/is-active 类） */
 .md-resizer-hint { position: absolute; z-index: 19; background: var(--primary); opacity: 0; transition: opacity .2s; pointer-events: none; }
 .md-resizer-hint.is-v { width: 1px; }
@@ -926,3 +926,8 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-resizer.is-h .md-resizer-bar { width: 28px; height: 5px; }
 .md-resizer .md-resizer-bar { transition: opacity .12s, transform .12s, background .12s; }
 .md-resizer:hover { box-shadow: none; }
+
+/* T02 最小尺寸保底（用户拍板只设最小不设最大，2026-12-10）：拖拽挤压时另一格不会被拖没 */
+.md-bento .md-tile-article { min-width: 280px; }
+.md-bento .md-tile-shots { min-width: 280px; }
+.md-bento .md-tile-hero { max-height: 60%; }

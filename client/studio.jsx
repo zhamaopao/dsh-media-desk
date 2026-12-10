@@ -486,7 +486,6 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
   const [viewing, setViewing] = React.useState(null)
   const [deleteAsk, setDeleteAsk] = React.useState(null) // { item, snapshots }
   const sheetRef = React.useRef(null)
-  const [sheetH, setSheetH] = React.useState(0)
   const [artEdge, setArtEdge] = React.useState(null) // article 格右缘 x（相对 Sheet），握把定位与换算基准
   const effHero = liveLayout?.heroHeight ?? layout.heroHeight
   const effRatio = liveLayout?.articleRatio ?? layout.articleRatio
@@ -527,16 +526,19 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
     tiles.current[open]?.animate([origin.current, { left: '0px', top: '0px', width: `${box.width}px`, height: `${box.height}px` }], { duration: SPRING_SOFT.duration, easing: SPRING_SOFT.easing })
   }, [open])
 
-  // T02：稿面高度实时跟踪（hero 上限 = 稿面 50%，随窗口变）
+  // T02：article 格右缘实时跟踪（握把动态居中于两格 gap）
   React.useEffect(() => {
     const el = sheetRef.current
     if (!el || typeof ResizeObserver === 'undefined') return undefined
     const ro = new ResizeObserver(() => {
-      setSheetH(el.clientHeight)
       const artR = articleRef.current?.getBoundingClientRect()
       if (artR) setArtEdge(artR.right - el.getBoundingClientRect().left)
     })
     ro.observe(el)
+    if (articleRef.current) {
+      const artR = articleRef.current.getBoundingClientRect()
+      setArtEdge(artR.right - el.getBoundingClientRect().left)
+    }
     return () => ro.disconnect()
   }, [])
 
@@ -577,29 +579,27 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
           <ShotsTile item={item} live={live} count={settings?.shotCount ?? 6} open={open === 'shots'} onToggle={() => toggle('shots')} onView={setViewing} />
         </section>
       </div>
-      {/* T02 三条握把：expand（has-open）时隐藏；hero/article 线坐标相对 Sheet。min/max 换算见 DESIGN §2.3 */}
+      {/* T02 三条握把：expand（has-open）时隐藏；hero/article 线坐标相对 Sheet。只设最小值（另一侧被邻格最小值挤住） */}
       {!open && layout ? (
         <>
-          {/* 中横线：hero 高度（下拉=hero 变高）。上限 = 稿面 50%（动态） */}
+          {/* 中横线：hero 高度（下拉=hero 变高）。握把在 gap 中点：sheet padding-top 10 + hero 高 + gap 5 */}
           <Resizer
             kind="h"
             container=".md-sheet"
-            style={{ top: effHero + 5, left: '50%', marginLeft: -22 }}
+            style={{ top: effHero + 15, left: '50%', marginLeft: -22 }}
             min={LAYOUT_LIMITS.heroHeight.min}
-            max={Math.min(LAYOUT_LIMITS.heroHeight.max, Math.floor((sheetH || 600) * 0.5))}
             value={effHero}
-            toValue={(ev, box) => ev.clientY - box.top - 5}
+            toValue={(ev, box) => ev.clientY - box.top - 15}
             onChange={(v) => { onDragging(true); setLiveLayout(s => ({ ...(s ?? {}), heroHeight: Math.round(v) })); commitLayout({ heroHeight: Math.round(v) }) }}
             onCommit={() => { onDragging(false); setLiveLayout(s => ({ ...s, heroHeight: undefined })) }}
           />
           {/* 右竖线：文章列占比（左拖=文章变宽）。grid 两列 `${ratio}fr ${100-ratio}fr`。
-              toValue 用起点差分：起点值 + (鼠标位移 / 可用宽 × 100)。可用宽 = bento 内容宽 - chatWidth（均不含 gap，与 fr 分配同口径） */}
+              握把 left = artEdge + gap 半 5；toValue 用起点差分（可用宽不含 gap，与 fr 分配同口径） */}
           <Resizer
             kind="v"
             container=".md-sheet"
-            style={{ left: artEdge != null ? artEdge : '50%', top: '50%' }}
+            style={{ left: artEdge != null ? artEdge + 5 : '50%', top: '50%' }}
             min={LAYOUT_LIMITS.articleRatio.min}
-            max={LAYOUT_LIMITS.articleRatio.max}
             value={effRatio}
             toValue={(ev, box, start) => {
               const availW = Math.max(1, box.width - 20 - layout.chatWidth)
@@ -794,24 +794,25 @@ function MaterialLibrary() {
 const DONE_SUGGESTIONS = ['标题再短一点', '语气轻松一点', '开场再抓人一点', '封面大字更有冲击力']
 
 // ===== T02 自由布局：三条分隔线握把（设计见 features/T02-自由布局/DESIGN.md §2）=====
+// 用户拍板（2026-12-10）：只设最小值不设最大值（另一侧自然被其他格的最小宽挤住）；到界不变红
 const LAYOUT_LIMITS = {
-  chatWidth: { min: 240, max: 480, fallback: 320 },
-  heroHeight: { min: 120, max: 400, fallback: 200 },   // 存储上限；运行时再 clamp 到稿面 50%
-  articleRatio: { min: 30, max: 70, fallback: 51 },
+  chatWidth: { min: 240, fallback: 320 },          // 对话栏最小宽；最大被稿面最小宽挤住
+  heroHeight: { min: 120, fallback: 200 },         // hero 最小高；最大被内容行最小高挤住
+  articleRatio: { min: 30, fallback: 51 },         // 文章列最小占比 30%；分镜列最小占比挤住上限（≤70）
 }
 const clampLayoutValue = (kind, v) => {
-  const { min, max, fallback } = LAYOUT_LIMITS[kind]
+  const { min, fallback } = LAYOUT_LIMITS[kind]
   const n = Number(v)
-  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback
+  return Number.isFinite(n) ? Math.max(min, n) : fallback
 }
 
 /** 单条分隔线握把：命中区 + 可视条。拖拽中实时 onChange（调用方即时渲染），松手 onCommit 落盘。
  *  container：坐标参照容器（chat 线用 .md-studio，hero/article 线用 .md-sheet）；
  *  toValue(ev, box, start)：把指针事件换算成业务值。start = { value, clientX, clientY }（按下瞬间快照）——
- *  一律用「起点值 + 指针位移」纯差分，禁止逐帧读 DOM 重算（布局随拖动变化会累积漂移，T02 实测教训）。 */
+ *  一律用「起点值 + 指针位移」纯差分，禁止逐帧读 DOM 重算（布局随拖动变化会累积漂移，T02 实测教训）。
+ *  min/max 仅用于钳值，不再渲染 at-limit 红态（用户拍板取消）。 */
 function Resizer({ kind = 'v', container = '.md-studio', style, min, max, value, toValue, onChange, onCommit }) {
   const [active, setActive] = React.useState(false)
-  const [atLimit, setAtLimit] = React.useState(false)
   const ref = React.useRef(null)
 
   const begin = (event) => {
@@ -826,16 +827,13 @@ function Resizer({ kind = 'v', container = '.md-studio', style, min, max, value,
       const raw = toValue ? toValue(ev, box, start) : (kind === 'h'
         ? start.value + (ev.clientY - start.clientY)
         : start.value + (ev.clientX - start.clientX))
-      const clamped = Math.min(max, Math.max(min, raw))
-      setAtLimit(raw !== clamped)
-      onChange(clamped)
+      onChange(Math.min(max ?? Infinity, Math.max(min, raw)))
     }
     const up = () => {
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', up)
       el.removeEventListener('pointercancel', up)
       setActive(false)
-      setAtLimit(false)
       onCommit?.()
     }
     el.addEventListener('pointermove', move)
@@ -848,7 +846,7 @@ function Resizer({ kind = 'v', container = '.md-studio', style, min, max, value,
       ref={ref}
       role="separator"
       aria-orientation={kind === 'h' ? 'horizontal' : 'vertical'}
-      className={`md-resizer ${kind === 'h' ? 'is-h' : 'is-v'} ${active ? 'is-active' : ''} ${atLimit ? 'at-limit' : ''}`}
+      className={`md-resizer ${kind === 'h' ? 'is-h' : 'is-v'} ${active ? 'is-active' : ''}`}
       style={style}
       onPointerDown={begin}
     >
