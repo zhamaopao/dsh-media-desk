@@ -246,5 +246,6 @@ export const STUDIO = {
   '已声明原创': 'Original declared',
   '上一张': 'Previous',
   '下一张': 'Next',
+  '发布图片': 'Publish images',
 }
 

@@ -554,6 +554,8 @@ function XhsEmojiGuard() {
 
 function ShotsTile({ item, live, count, open, onToggle, onView }) {
   const imageReady = useDesk(s => s.settings?.imageReady)
+  // 体裁跟当前选择：文章语境下分镜卡展示为「发布图片」（用户要求 2026-12-11）
+  const isArticle = useDesk(s => s.state.draftFormat) === 'article'
   const shots = item.production?.shots ?? []
   const visuals = live?.visuals ?? []
   // 策划案还在写的时候，分镜说明已经一格一格出现了
@@ -567,8 +569,8 @@ function ShotsTile({ item, live, count, open, onToggle, onView }) {
   return (
     <>
       <header className="md-tile-head">
-        <h2>{t('分镜头脚本')}</h2>
-        {total ? <span className="md-tile-meta">{t('约 {n} 秒', { n: total })}</span> : null}
+        <h2>{t(isArticle ? '发布图片' : '分镜头脚本')}</h2>
+        {total && !isArticle ? <span className="md-tile-meta">{t('约 {n} 秒', { n: total })}</span> : null}
         <span className="md-grow" />
         {shots.length ? (
           <>
