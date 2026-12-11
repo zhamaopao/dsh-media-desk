@@ -322,6 +322,8 @@ function HeroTile({ item, live, onView, onDeleteAsk, style, heroRef, onPreview }
   const settings = useDesk(s => s.settings)
   const production = item.production
   const running = production?.status === 'running'
+  // 预览钮跟随当前体裁选择（draftFormat，用户拍板 2026-12-11：切到脚本预览钮立即消失，不用成稿快照的 production.format）
+  const chosenFormat = useDesk(s => s.state.draftFormat) === 'article' ? 'article' : 'script'
   const liveTitle = production?.stage === 'brief' && live?.title ? unescapeJson(live.title) : null
   const title = liveTitle ?? production?.title ?? item.title
   const words = textLength(production?.article || live?.text || '')
@@ -392,7 +394,7 @@ function HeroTile({ item, live, onView, onDeleteAsk, style, heroRef, onPreview }
       <div className="md-hero-corner">
         {production?.savedAt ? <IconButton icon="folder" label={t('打开保存的文件夹')} onClick={() => revealSaved(item.id)} /> : null}
         {done ? <IconButton icon="refresh" label={t('重新成稿')} onClick={again} /> : null}
-        {done && (production?.format ?? 'script') === 'article' ? <IconButton icon="eye" label={t('预览')} onClick={onPreview} /> : null}
+        {done && chosenFormat === 'article' ? <IconButton icon="eye" label={t('预览')} onClick={onPreview} /> : null}
         <IconButton icon="gear" label={t('设置')} onClick={() => setDesk({ settingsOpen: true })} />
         <IconButton icon="trash" label={t('删除这条灵感')} onClick={() => {
           // 会连带丢失已合并快照时先确认（与素材库移除确认同款交互）；普通条目保持无确认直删
@@ -483,9 +485,9 @@ function ArticleTile({ item, live, open, onToggle, onView, tileRef }) {
     setPicked({ text: value, x: Math.max(70, Math.min(rect.left - box.left + rect.width / 2, box.width - 70)), y: rect.top - box.top })
   }
   const words = textLength(text)
-  // 正在写和写好的稿子看它自己的体裁；还没写的看当前选的
+  // 体裁展示统一跟当前选择（draftFormat）：切到脚本，文章成稿也按脚本世界观显示（用户拍板 2026-12-11）
   const chosen = useDesk(s => s.state.draftFormat)
-  const isArticle = (production?.format ?? chosen) === 'article'
+  const isArticle = chosen === 'article'
   // T03：表情 CDN 不可达时全局回退纯文本渲染（XhsEmojiGuard 置位）
   const xhsOff = isArticle && xhsFallbackOn
   const name = isArticle ? t('文章') : t('脚本')
