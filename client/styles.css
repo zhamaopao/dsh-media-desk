@@ -450,7 +450,8 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
   .md-collage { width: 100%; max-width: 420px; align-self: center; }
 }
 @container (max-width: 620px) or (max-height: 620px) {
-  .md-bento { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; grid-template-areas: "hero" "article" "shots"; }
+  /* T04 修复：T02 内联 rows/cols（拖拽布局）会覆盖这里的三行定义致卡片挤压——单列态用 !important 夺回 */
+  .md-bento { height: auto; grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: auto auto auto !important; grid-template-areas: "hero" "article" "shots" !important; }
   .md-tile-article { height: 480px; }
   .md-tile-shots { overflow: visible; }
   .md-shots { flex: none; overflow: visible; }
@@ -947,7 +948,7 @@ button.md-receipt:hover { transform: translateX(2px); }
    规格调研见 features/T03-小红书文章样式/README.md */
 .md-prose.is-article { font-size: 16px; line-height: 24px; }
 .md-root .md-article-scroll .md-prose.is-article { font-size: 16px; line-height: 24px; }
-.md-root .md-prose.is-article p { margin: 0 0 12px; }
+.md-root .md-prose.is-article p { margin: 0 0 16px; }  /* T04 微调3：段距 12→16 */
 /* 国旗旗帜（T03 用户反馈）：Windows Chrome 对区域旗帜 emoji 一律渲染成两字母对（小红书页面也一样），
    统一转 twemoji 旗帜小图（util.js xhsInline）。全局作用域：hero/卡片/内容/排期/复盘标题都接入 FlagText。
    尺寸用 em 相对字号（大标题里旗帜随字号放大、小标题里缩小），与所在文字大小相称 */
@@ -960,3 +961,77 @@ button.md-receipt:hover { transform: translateX(2px); }
 /* 放大态跟随上游放大逻辑，小红书观感保持 */
 .md-tile-article.is-open .md-prose.is-article { font-size: 16px; line-height: 27px; }
 .md-tile-article.is-open .md-prose.is-article .md-xhs-emoji { width: 18px; height: 18px; }
+
+
+/* —— T04 小红书发布预览 —— */
+/* 规格来源：creator.xiaohongshu.com 发布页右侧预览区实抓（features/T04-小红书发布预览/DESIGN §9 定稿表）。
+   壳内容宽 250px = 源 331px × 0.755——所有尺寸按此换算。贴图/插画全部官方资源（fe-static.xhscdn.com），禁止手画。
+   弹窗外壳复用 .md-dialog；本分区只管 tab 切换器、手机壳、轮播、瀑布流。
+   深色主题：tab 切换器底色走 --hover token；手机壳内部是「仿真白色 App」场景，颜色全部固定不随主题。 */
+.md-xhs-preview { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 6px 0 20px; }  /* 弹窗宽度由 JSX width={900} 控制，Dialog 组件自身视口居中 */
+/* tab 切换器（源 .button-switch-wrapper/slider）：白胶囊独立滑动层，color/font-weight 0.3s 过渡 */
+/* 微调1（用户 2026-12-11）：切换器与「脚本/文章」分段（.md-format-seg）一模一样——直接复用该 class 的样式家族，
+   T04 只补宽度与 hover 之外的差异；slider 动画层弃用（format-seg 是 background 过渡，无独立滑块） */
+.md-xhs-tabs { width: 300px; }
+.md-xhs-tab.is-on { color: var(--ink); }
+/* 手机壳（源 .image-preview：白底、深灰描边 5px、r33） */
+.md-xhs-phone { width: 260px; height: 552px; background: #fff; border: 5px solid rgb(38,38,38); border-radius: 33px; overflow: hidden; display: flex; flex-direction: column; flex: none; zoom: 1.15; }  /* 问题4：整体放大 15%（zoom 保持内部像素级规格） */
+.md-xhs-phonetop { height: 34px; background: url("https://fe-static.xhscdn.com/formula-static/ugc/public/resource/image/top-2284.c3deec38.jpg") 0 0 / 100% 34px no-repeat; flex: none; }
+.md-xhs-author { height: 36px; background: url("https://fe-static.xhscdn.com/formula-static/ugc/public/resource/image/nav-2284.7bcddbcf.jpg") 0 0 / 100% 36px no-repeat; position: relative; flex: none; }
+.md-xhs-avatar { width: 23px; height: 23px; object-fit: cover; position: absolute; top: 6px; left: 26px; clip-path: circle(11.5px); }  /* zoom 下 border-radius 被拉成 squircle，clip-path 显式像素正圆 */
+.md-xhs-nickname { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 8.906px; font-weight: 500; color: rgba(0,0,0,0.8); line-height: 12.723px; position: absolute; top: 11px; left: 56px; max-width: 111px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 滚动区：滚动条隐藏但可滚（用户拍板） */
+.md-xhs-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; }
+.md-xhs-scroll::-webkit-scrollbar { display: none; width: 0; }
+/* 轮播（源 .content-center 3:4 + 官方箭头） */
+.md-xhs-swiper { position: relative; aspect-ratio: 3 / 4; background: #efece7; overflow: hidden; margin-bottom: 15px; }
+.md-xhs-track { display: flex; height: 100%; transition: transform 0.22s var(--ease); }
+.md-xhs-slide { flex: none; width: 100%; height: 100%; }
+.md-xhs-slide img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.md-xhs-pageidx { position: absolute; top: 6.36px; right: 6.36px; background: rgba(0,0,0,0.35); color: #fff; font-size: 7.634px; line-height: 11.45px; border-radius: 63.6px; padding: 2.545px 3.817px; z-index: 2; }
+.md-xhs-dots { position: absolute; bottom: 6px; left: 0; right: 0; display: flex; justify-content: center; gap: 3px; z-index: 2; }
+.md-xhs-dots i { width: 4px; height: 4px; border-radius: 50%; background: rgba(255,255,255,0.5); }
+.md-xhs-dots i.is-on { background: #fff; }
+/* 左右切换（源 CSS 抄写）：默认 display:none，hover 轮播区才显示；毛玻璃圆钮 + 官方箭头 path */
+.md-xhs-arrow { display: none; cursor: pointer; position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; padding: 0; border: 0; background: none; }
+.md-xhs-swiper:hover .md-xhs-arrow { display: inline-block; }
+.md-xhs-arrow.is-l { left: 7.5px; }
+.md-xhs-arrow.is-r { right: 7.5px; }
+.md-xhs-arrow .icon-outer { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 4.4px; background: rgba(0,0,0,0.16); border: 0.3px solid rgba(0,0,0,0.1); border-radius: 55.6px; backdrop-filter: blur(2.5px); }
+.md-xhs-arrow svg { width: 11.2px; height: 11.2px; color: #fff; display: block; }
+.md-xhs-arrow.is-l .icon-outer { transform: scaleX(-1); }
+.md-xhs-arrow.btnDisabled { cursor: not-allowed; opacity: 0.5; }
+/* 标题/正文（源 .title/.info）：正文禁 pre-wrap——换行全由 <p>/<br> 承担，空行=空段落（实测教训） */
+.md-xhs-title { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 11.45px; font-weight: 600; color: rgba(0,0,0,0.8); line-height: 16.48px; padding: 0 9.542px 2.5px; }
+.md-xhs-title img.md-xhs-flag { width: 11.45px; height: 11.45px; vertical-align: -1.5px; }
+.md-xhs-body { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 10.178px; line-height: 16.48px; color: rgba(0,0,0,0.8); padding: 0 9.542px; }
+.md-xhs-body p { min-height: 16.48px; margin: 0 0 11px; }  /* 问题2：段距与文章卡片同比例（段距/行高=16/24） */
+.md-xhs-body img.md-xhs-emoji { display: inline; width: 12.723px; height: 12.723px; margin: 0 1px; vertical-align: baseline; }
+.md-xhs-body img.md-xhs-flag { width: 10.178px; height: 10.178px; vertical-align: -1.2px; }
+.md-xhs-body .md-xhs-tag { color: rgb(19,54,103); }
+.md-xhs-body h2 { font-size: 11.45px; font-weight: 600; margin: 2px 0 6px; }
+.md-xhs-meta { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 7.6px; color: rgba(0,0,0,0.45); padding: 8px 12px 10px; display: flex; gap: 8px; }
+.md-xhs-decl { display: inline-flex; align-items: center; white-space: nowrap; }
+.md-xhs-decl svg { width: 9px; height: 9px; fill-opacity: 0.45; color: rgb(38,38,38); }
+/* 字体：源页面 PingFang SC（Win 回落微软雅黑，观感一致）；壳内文字统一此栈 */
+/* 输入行/空态/互动条：官方贴图 */
+.md-xhs-inputrow { height: 36px; background: url("https://fe-static.xhscdn.com/formula-static/ugc/public/resource/image/input.e880c257.png") 0 0 / 100% 36px no-repeat; position: relative; flex: none; }
+.md-xhs-inputrow img.md-xhs-avatar { width: 23.4px; height: 23.4px; top: 9.8px; left: 10.2px; border-radius: 999px; z-index: 1; }  /* 精确覆盖贴图占位头像（源 31px/left13.5/top13 ×0.755） */
+.md-xhs-empty { height: 131px; background: url("data:image/png;base64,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") center / 100% 131px no-repeat; flex: none; }
+.md-xhs-tabbar { height: 57px; background: url("https://fe-static.xhscdn.com/formula-static/ugc/public/resource/image/footer-2284.e1426664.jpg") 0 0 / 100% 57px no-repeat; flex: none; }
+/* 封面预览（源 .left/.right 双列独立 flex）：底 #fafafa、我的卡=笔记图1、占位卡=.blank 灰块 */
+.md-xhs-feed { display: flex; gap: 3px; padding: 2px 3px 0; width: 100%; height: 100%; overflow-y: auto; scrollbar-width: none; background: #fafafa; align-items: flex-start; }
+.md-xhs-feed::-webkit-scrollbar { display: none; }
+.md-xhs-feedcol { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.md-xhs-feedcard { border-radius: 2.5px; background: #fff; overflow: hidden; }
+.md-xhs-feedcard .cover { width: 100%; aspect-ratio: 3 / 4; background: rgba(0,0,0,0.08); display: block; object-fit: cover; border-radius: 0; }
+.md-xhs-feedcard-title { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 8.9px; font-weight: 500; color: rgba(0,0,0,0.8); padding: 5px 5px 2px; line-height: 12.7px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.md-xhs-feedcard-title img.md-xhs-flag { width: 8.9px; height: 8.9px; vertical-align: -1px; }
+.md-xhs-feedcard-author { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 7px; color: rgba(0,0,0,0.62); padding: 0 5px 5px; display: flex; align-items: center; gap: 3px; }
+.md-xhs-feedcard-author .avatar { width: 11px; height: 11px; flex: none; border-radius: 0; }
+.md-xhs-feedcard-author .avatar.is-mine { clip-path: circle(5.5px); }  /* 11px 头像正圆 */
+.md-xhs-feedcard-likes { margin-left: auto; font-size: 8.2px; color: #666; display: flex; align-items: center; gap: 1.5px; }
+.md-xhs-feedcard-likes svg { width: 8px; height: 8px; fill: none; stroke: #666; stroke-width: 1.6; }
+/* 封面 tab 顶部/底部：官方贴图（topbar 含状态栏+导航+频道栏；homebar 含 TabBar+home indicator） */
+.md-xhs-appnav { height: 88px; background: url("https://fe-static.xhscdn.com/formula-static/ugc/public/resource/image/topbar-2284.bef37132.jpg") 0 0 / 100% 88px no-repeat; flex: none; }
+.md-xhs-tabbar2 { height: 49px; background: url("https://fe-static.xhscdn.com/formula-static/ugc/public/resource/image/homebar-2284.fedb4b08.jpg") 0 0 / 100% 49px no-repeat; flex: none; }

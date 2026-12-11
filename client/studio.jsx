@@ -7,7 +7,7 @@ import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProd
 import { plural, t } from './i18n.js'
 import { Dialog, Icon, IconButton } from './ui.jsx'
 
-import { KIND_LABEL, SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, renderMarkdown, renderXhsArticle, styleIcon, textLength, toLocalInput } from './util.js'
+import { KIND_LABEL, SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, relativeDay, renderMarkdown, renderXhsArticle, styleIcon, textLength, toLocalInput } from './util.js'
 import { FlagText } from './ui.jsx'
 
 const isBusy = asset => ['pending', 'running'].includes(asset?.status)
@@ -206,8 +206,119 @@ function Stat({ icon, value, unit }) {
   return <span className="md-hero-stat"><Icon name={icon} size={13} /><b>{value}</b>{unit}</span>
 }
 
+
+// ===== T04 小红书发布预览 =====
+// 箭头 SVG（官方 path 原样抄写，右向；左钮 CSS scaleX(-1) 镜像）
+const XHS_ARROW = "M9.66701 7.82305L5.5475 3.81202C5.28313 3.55576 5.27656 3.1337 5.53282 2.86933C5.78909 2.60496 6.21115 2.59839 6.47552 2.85465L11.0227 7.2811C11.4281 7.67404 11.4381 8.3212 11.0452 8.72657C11.0341 8.73793 11.0341 8.73793 11.0227 8.74907L6.46417 13.1439C6.1998 13.4002 5.77774 13.3936 5.52148 13.1292C5.26521 12.8648 5.27178 12.4428 5.53615 12.1865L9.66603 8.20611C9.77207 8.10391 9.77518 7.9351 9.67298 7.82906C9.67102 7.82702 9.66903 7.82502 9.66701 7.82305Z"
+
+/** 轮播：production 封面+配图（有 src 才进）；左右箭头 hover 显示、页码角标、圆点分页 */
+function XhsSwiper({ assets }) {
+  const [idx, setIdx] = React.useState(0)
+  const n = assets.length
+  return (
+    <div className="md-xhs-swiper">
+      <span className="md-xhs-pageidx">{idx + 1}/{n}</span>
+      {n > 1 ? <button className="md-xhs-arrow is-l" aria-label={t('上一张')} onClick={() => setIdx(i => (i - 1 + n) % n)}><span className="icon-outer"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d={XHS_ARROW} fill="currentColor"/></svg></span></button> : null}
+      <div className="md-xhs-track" style={{ width: `${n * 100}%`, transform: `translateX(-${(idx * 100) / n}%)` }}>
+        {assets.map((a, i) => (
+          <div key={i} className="md-xhs-slide" style={{ width: `${100 / n}%` }}>
+            {a?.src ? <img src={a.src} alt="" draggable={false} /> : null}
+          </div>
+        ))}
+      </div>
+      {n > 1 ? <button className="md-xhs-arrow is-r" aria-label={t('下一张')} onClick={() => setIdx(i => (i + 1) % n)}><span className="icon-outer"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d={XHS_ARROW} fill="currentColor"/></svg></span></button> : null}
+      {n > 1 ? <div className="md-xhs-dots">{assets.map((_, i) => <i key={i} className={i === idx ? 'is-on' : ''} />)}</div> : null}
+    </div>
+  )
+}
+
+/** 封面预览 tab：左列[我的卡(图1)+占位×2] 右列[占位×3]——源 .left/.right 双列独立布局 */
+function XhsCoverFeed({ production }) {
+  const coverSrc = (production?.shots ?? []).slice().sort((a, b) => (a.no ?? 0) - (b.no ?? 0)).find(s => s?.src)?.src  // 分镜第一张（用户拍板）
+  const placeholders = ['示例笔记标题2', '示例笔记标题4', '示例笔记标题1', '示例笔记标题3', '示例笔记标题5']
+  const card = (title, src, mine) => (
+    <div className="md-xhs-feedcard" key={title}>
+      {src ? <img className="cover" src={src} alt="" draggable={false} /> : <div className="cover" />}
+      <div className="md-xhs-feedcard-title">{mine ? <FlagText text={title} /> : title}</div>
+      <div className="md-xhs-feedcard-author">
+        <img className={`avatar ${mine ? 'is-mine' : ''}`} src={mine ? 'media-desk/assets/t04-avatar.jpg' : 'https://picasso-static.xiaohongshu.com/fe-platform/6544a4b19792523b3a9c97aa0fec738f821381cf.png'} alt="" draggable={false} />
+        <span>{mine ? '当个事儿办' : '用户名'}</span>
+        <span className="md-xhs-feedcard-likes"><svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.9-9.8-9.2C.7 8.6 2.7 5 6.2 5c2 0 3.4 1 4.3 2.4h3c.9-1.4 2.3-2.4 4.3-2.4 3.5 0 5.5 3.6 4 6.8C19.5 16.1 12 21 12 21z"/></svg>0</span>
+      </div>
+    </div>
+  )
+  const myTitle = production?.title ?? ''
+  return (
+    <div className="md-xhs-feed">
+      <div className="md-xhs-feedcol">
+        {card(myTitle, coverSrc, true)}
+        {card(placeholders[0])}
+        {card(placeholders[1])}
+      </div>
+      <div className="md-xhs-feedcol">
+        {card(placeholders[2])}
+        {card(placeholders[3])}
+        {card(placeholders[4])}
+      </div>
+    </div>
+  )
+}
+
+/** 发布预览弹窗（T04）：tab 切换（笔记/封面）+ 手机壳。只读，Esc/遮罩/× 关闭 */
+function XhsPreviewDialog({ item, onClose }) {
+  const [tab, setTab] = React.useState('note')
+  const production = item.production
+  // 轮播图源 = 分镜（shots）图片按 no 顺序（用户拍板：显示分镜里的图，按顺序）
+  const assets = (production?.shots ?? [])
+    .slice()
+    .sort((a, b) => (a.no ?? 0) - (b.no ?? 0))
+    .filter(s => s?.src)
+    .map(s => ({ src: s.src }))
+  const slides = assets.length ? assets : [null]
+  const finished = production?.finishedAt ? relativeDay(production.finishedAt) : t('刚刚')
+  return (
+    <Dialog title={t('发布预览')} onClose={onClose} width={900}>
+      <div className="md-xhs-preview">
+        <div className="md-xhs-tabs md-format-seg" role="tablist" aria-label={t('发布预览')}>
+          <button type="button" role="tab" aria-selected={tab === 'note'} className={tab === 'note' ? 'is-on' : ''} onClick={() => setTab('note')}>{t('笔记预览')}</button>
+          <button type="button" role="tab" aria-selected={tab === 'cover'} className={tab === 'cover' ? 'is-on' : ''} onClick={() => setTab('cover')}>{t('封面预览')}</button>
+        </div>
+        <div className="md-xhs-phone">
+          {tab === 'note' ? (
+            <React.Fragment>
+              <div className="md-xhs-phonetop" />
+              <div className="md-xhs-author">
+                <img className="md-xhs-avatar" src="media-desk/assets/t04-avatar.jpg" alt="" draggable={false} />
+                <span className="md-xhs-nickname">当个事儿办</span>
+              </div>
+              <div className="md-xhs-scroll">
+                <XhsSwiper assets={slides} />
+                <div className="md-xhs-title"><FlagText text={production?.title ?? item.title} /></div>
+                <div className="md-xhs-body" dangerouslySetInnerHTML={{ __html: renderXhsArticle(production?.article ?? '') }} />
+                <div className="md-xhs-meta">
+                  <span>{t('编辑于')} {finished}</span>
+                  <span className="md-xhs-decl"><span>&nbsp;&nbsp;{t('已声明原创')}</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M9.66701 7.82305L5.5475 3.81202C5.28313 3.55576 5.27656 3.1337 5.53282 2.86933C5.78909 2.60496 6.21115 2.59839 6.47552 2.85465L11.0227 7.2811C11.4281 7.67404 11.4381 8.3212 11.0452 8.72657C11.0341 8.73793 11.0341 8.73793 11.0227 8.74907L6.46417 13.1439C6.1998 13.4002 5.77774 13.3936 5.52148 13.1292C5.26521 12.8648 5.27178 12.4428 5.53615 12.1865L9.66603 8.20611C9.77207 8.10391 9.77518 7.9351 9.67298 7.82906C9.67102 7.82702 9.66903 7.82502 9.66701 7.82305Z" fill="currentColor"/></svg></span>
+                </div>
+                <div className="md-xhs-inputrow"><img className="md-xhs-avatar" src="media-desk/assets/t04-avatar.jpg" alt="" draggable={false} /></div>
+                <div className="md-xhs-empty" />
+              </div>
+              <div className="md-xhs-tabbar" />
+            </React.Fragment>
+          ) : (
+            <React.Fragment>
+              <div className="md-xhs-appnav" />
+              <XhsCoverFeed production={production} />
+              <div className="md-xhs-tabbar2" />
+            </React.Fragment>
+          )}
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
 /** 主视觉：渐变底、大标题、数字，右边是视频封面和配图的拼贴。 */
-function HeroTile({ item, live, onView, onDeleteAsk, style, heroRef }) {
+function HeroTile({ item, live, onView, onDeleteAsk, style, heroRef, onPreview }) {
   const settings = useDesk(s => s.settings)
   const production = item.production
   const running = production?.status === 'running'
@@ -281,6 +392,7 @@ function HeroTile({ item, live, onView, onDeleteAsk, style, heroRef }) {
       <div className="md-hero-corner">
         {production?.savedAt ? <IconButton icon="folder" label={t('打开保存的文件夹')} onClick={() => revealSaved(item.id)} /> : null}
         {done ? <IconButton icon="refresh" label={t('重新成稿')} onClick={again} /> : null}
+        {done && (production?.format ?? 'script') === 'article' ? <IconButton icon="eye" label={t('预览')} onClick={onPreview} /> : null}
         <IconButton icon="gear" label={t('设置')} onClick={() => setDesk({ settingsOpen: true })} />
         <IconButton icon="trash" label={t('删除这条灵感')} onClick={() => {
           // 会连带丢失已合并快照时先确认（与素材库移除确认同款交互）；普通条目保持无确认直删
@@ -535,11 +647,11 @@ function Viewer({ item, target, onChange, onClose }) {
   )
 }
 
-function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLiveLayout }) {
+function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLiveLayout, onXhsPreview }) {
   const settings = useDesk(s => s.settings)
   const [open, setOpen] = React.useState(null)
   const [viewing, setViewing] = React.useState(null)
-  const [deleteAsk, setDeleteAsk] = React.useState(null) // { item, snapshots }
+  const [deleteAsk, setDeleteAsk] = React.useState(null)
   const sheetRef = React.useRef(null)
   const [artEdge, setArtEdge] = React.useState(null) // article 格右缘 x（相对 Sheet），握把定位与换算基准
   const [sheetH, setSheetH] = React.useState(null) // Sheet 实测高，hero 动态上限基准
@@ -671,8 +783,8 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
   const heroTileRef = el => { tiles.current.hero = el }
   return (
     <div className="md-sheet" ref={sheetRef}>
-      <div className={`md-bento ${open ? 'has-open' : ''}`} ref={bento} style={{ gridTemplateRows: `${effHero}px minmax(320px, 1fr)`, gridTemplateColumns: `minmax(280px, ${effRatio}fr) minmax(280px, ${100 - effRatio}fr)`, gap: 16 }}>
-        <HeroTile item={item} live={live} onView={setViewing} onDeleteAsk={(it, snaps) => setDeleteAsk({ item: it, snapshots: snaps })} style={{ height: '100%' }} heroRef={heroTileRef} />
+      <div className={`md-bento ${open ? 'has-open' : ''}`} ref={bento} style={{ gridTemplateRows: `minmax(${effHero}px, auto) minmax(320px, 1fr)`, gridTemplateColumns: `minmax(280px, ${effRatio}fr) minmax(280px, ${100 - effRatio}fr)`, gap: 16 }}>
+        <HeroTile item={item} live={live} onView={setViewing} onDeleteAsk={(it, snaps) => setDeleteAsk({ item: it, snapshots: snaps })} style={{ height: '100%' }} heroRef={heroTileRef} onPreview={() => onXhsPreview()} />
         <section {...tile('article')}>
           <ArticleTile item={item} live={live} open={open === 'article'} onToggle={() => toggle('article')} onView={setViewing} tileRef={articleRef} />
         </section>
@@ -781,7 +893,6 @@ function MaterialLibrary() {
               <div className="md-wall-cell">
               <article
                 className={`md-card kind-${self.kind ?? 'note'} md-lib-card is-main ${isOpen ? 'is-open' : ''}`}
-                data-main-label={t('主灵感')}
                 onPointerEnter={() => setHoverId(self.id)}
                 onPointerLeave={() => setHoverId(null)}
                 onClick={() => setExpanded(open => (open === self.id ? null : self.id))}
@@ -974,6 +1085,7 @@ export function Studio() {
   const chatOpen = useDesk(s => s.studioDock)
   const ref = React.useRef(null)
   const [dragging, setDragging] = React.useState(false) // 拖拽中禁文本选择
+  const [xhsPreview, setXhsPreview] = React.useState(null) // T04 发布预览弹窗（存 item，null=关）
   const layout = settings?.layout ?? {}
   // T02：拖拽中的即时本地值（settings 落盘有 500ms 防抖，拖动跟随靠它——T01 教训：防抖值不能当渲染源）
   const [liveLayout, setLiveLayout] = React.useState(null) // 拖拽中 { chatWidth?/heroHeight?/articleRatio? }，松手后清空
@@ -1084,7 +1196,8 @@ export function Studio() {
         onChange={(v) => { setDragging(true); setLiveLayout(s => ({ ...(s ?? {}), chatWidth: Math.round(v) })); commitLayout({ chatWidth: Math.round(v) }) }}
         onCommit={() => setDragging(false)}
       />
-      <Sheet key={item.id} item={item} live={live} layout={{ chatWidth, heroHeight, articleRatio }} liveLayout={liveLayout} setLiveLayout={setLiveLayout} onDragging={setDragging} commitLayout={commitLayout} />
+      <Sheet key={item.id} item={item} live={live} layout={{ chatWidth, heroHeight, articleRatio }} liveLayout={liveLayout} setLiveLayout={setLiveLayout} onDragging={setDragging} commitLayout={commitLayout} onXhsPreview={() => setXhsPreview(item)} />
+      {xhsPreview ? <XhsPreviewDialog item={xhsPreview} onClose={() => setXhsPreview(null)} /> : null}
       <MaterialLibrary />
     </div>
   )

@@ -233,4 +233,18 @@ export const STUDIO = {
   '已并 {n} 条灵感：{titles}': '{n} ideas merged: {titles}',
   '删除《{title}》？': 'Delete “{title}”?',
   '其中含 {n} 条已合并灵感，删除后它们一并消失，不可恢复。': 'It holds {n} merged ideas. Deleting removes them all for good.',
+  // ===== T04 小红书发布预览 =====
+  '预览': 'Preview',
+  '发布预览': 'Publish preview',
+  '笔记预览': 'Note preview',
+  '封面预览': 'Cover preview',
+  '笔者': 'Author',
+  '关注': 'Follow',
+  '说点什么...': 'Say something...',
+  '说点什么，让 TA 也认识着笔记的你': 'Say something, let them know you through this note',
+  '编辑于': 'Edited',
+  '已声明原创': 'Original declared',
+  '上一张': 'Previous',
+  '下一张': 'Next',
 }
+
