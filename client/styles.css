@@ -1053,6 +1053,7 @@ button.md-receipt:hover { transform: translateX(2px); }
 /* —— T06 对话 @ 引用 —— */
 :root { --at-ref: #4176e6; }
 @media (prefers-color-scheme: dark) { :root { --at-ref: #7aaaff; } }
+body[data-ds-dark-theme] { --at-ref: #7aaaff; }   /* 宿主手动切暗色时跟随（审查 Important：OS 浅色+应用暗色场景） */
 .md-at-menu { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 8px); border-radius: var(--r-lg); background: var(--card); border: 1px solid var(--line); box-shadow: var(--dsw-elevation-soft); overflow: hidden; z-index: 30; }
 .md-at-menu-head { padding: 9px 12px 7px; font-size: 11px; color: var(--ink3); border-bottom: 1px solid var(--line); display: flex; gap: 4px; align-items: center; }
 .md-at-menu-head button { color: var(--primary); font-size: 11px; }
