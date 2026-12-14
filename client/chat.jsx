@@ -49,7 +49,8 @@ function renderAtText(message) {
     .filter(m => m && typeof m.title === 'string' && esc.includes(`@${m.title}`))
   if (!mentions.length) return esc
   let html = esc
-  for (const m of mentions) {
+  // 长 title 先替换：A 是 B 的前缀时（「夜巡」「夜巡酒保」），短先行会吃掉长 mention 的 @token（审查 Finding 1）
+  for (const m of [...mentions].sort((a, b) => b.title.length - a.title.length)) {
     const safe = m.title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     html = html.split(`@${safe}`).join(`<span class="md-at-chip"><i>@</i>${safe}</span>`)
   }
