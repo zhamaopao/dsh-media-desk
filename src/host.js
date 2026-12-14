@@ -104,6 +104,9 @@ async function chatTurn(ctx, store, desk, body) {
   const message = String(body.message || '').trim()
   if (!message) throw Object.assign(new Error(tr('消息为空')), { status: 400 })
   const focusId = typeof body.focusId === 'string' ? body.focusId : undefined
+  const mentions = Array.isArray(body.mentions)
+    ? body.mentions.slice(0, 10).filter(m => m && typeof m.id === 'string' && typeof m.title === 'string')
+    : []
   const state = await store.read()
   const snapshot = JSON.parse(JSON.stringify(state))
   let plan
@@ -112,7 +115,7 @@ async function chatTurn(ctx, store, desk, body) {
   const wasDown = modelStatus.ok === false
   try {
     const history = snapshot.chat.filter(row => (row.itemId ?? null) === (focusId ?? null))
-    const { system, user } = chatPrompts(snapshot, message, { focusId, history })
+    const { system, user } = chatPrompts(snapshot, message, { focusId, history, mentions })
     const editing = snapshot.items.find(row => row.id === focusId)?.production?.status === 'done'
     const { text, model } = await callModel(ctx, { system, user, maxTokens: editing ? 8000 : 2000, light: true, signal: AbortSignal.timeout(editing ? 240_000 : 90_000) })
     engine = model
@@ -157,7 +160,7 @@ async function chatTurn(ctx, store, desk, body) {
     const actions = (Array.isArray(plan.actions) ? plan.actions : [])
       .filter(a => a && ['produce', 'open', 'nav'].includes(a.type))
       .filter(a => !(a.type === 'produce' && (done && a.id === focusId || draft.items.find(row => row.id === a.id)?.production?.status === 'done')))
-    draft.chat.push({ id: newId('c'), at, role: 'user', text: message, itemId })
+    draft.chat.push({ id: newId('c'), at, role: 'user', text: message, mentions, itemId })
     const answer = { id: newId('c'), at, role: 'assistant', text: plan.reply, receipts, errors, engine, notice, undoable: receipts.length > 0, itemId }
     draft.chat.push(answer)
     draft.chat = draft.chat.slice(-300)

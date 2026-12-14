@@ -18,7 +18,7 @@ import { Store } from '../src/store.js'
 import { generateImage } from '../src/images.js'
 import { applyRevision, normalizePlan, Producer } from '../src/produce.js'
 import { saveProduction, resolveExportDir } from '../src/export.js'
-import { chatPrompts } from '../src/ai.js'
+import { chatPrompts, mentionMaterial } from '../src/ai.js'
 import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { publicSettings, Settings } from '../src/settings.js'
 import { stat } from 'node:fs/promises'
@@ -1257,7 +1257,7 @@ test('U12 planPrompts 同样注入；fallbackArticle 列源片段且无合并时
   assert.doesNotMatch(bare, /相关灵感/)
 })
 
-test('U13 compactState 通过 chatPrompts 暴露 mergedCount，不带快照正文', () => {
+test('U13 compactState 通过 chatPrompts 暴露 mergedCount，不带快照正文（全局 dock 场景）', () => {
   const state = seed()
   const item = state.items[0]
   item.merges = [
@@ -1265,10 +1265,67 @@ test('U13 compactState 通过 chatPrompts 暴露 mergedCount，不带快照正�
     { id: 's2', title: '源乙', body: '乙正文标记串', kind: 'note', source: '测试', tags: [], mergedAt: NOW.toISOString(), mergedFrom: '画布' },
     { id: 's3', title: '旧形态', at: NOW.toISOString(), images: [], kind: 'note' },
   ]
-  const prompts = chatPrompts(state, 'x', { focusId: item.id, now: NOW })
+  const prompts = chatPrompts(state, 'x', { focusId: null, now: NOW })
   assert.match(prompts.user, /"mergedCount":2/)
   assert.doesNotMatch(prompts.user, /甲正文标记串/)
   assert.doesNotMatch(prompts.user, /乙正文标记串/)
+})
+
+test('T06 成稿页对话瘦身：<data> 只含焦点与被 @ 条目，素材正文只走 <material>', () => {
+  const state = seed()
+  const item = state.items[0]
+  const other = state.items[1]
+  other.title = '无关灵感标题甲'
+  item.production = { ...revisable(), article: '独特正文' }
+  const prompts = chatPrompts(state, 'x', { focusId: item.id, now: NOW })
+  assert.match(prompts.user, /独特正文/)
+  assert.doesNotMatch(prompts.user, /无关灵感标题甲/) // 全库其余条目不再注入
+})
+
+test('T06 mentionMaterial：@ 灵感带其素材库全量快照，@ 快照只带该条，非法跳过', () => {
+  const state = seed()
+  const item = state.items[0]
+  item.merges = [
+    { id: 's1', title: '源甲', body: '甲正文标记串', kind: 'note', source: '测试', tags: ['标签一'], mergedAt: NOW.toISOString(), mergedFrom: '画布' },
+  ]
+  const item2 = state.items[1]
+  // @ 一级灵感 → 该灵感正文 + merges 全量
+  const m1 = mentionMaterial(state, [{ id: item2.id, title: item2.title }])
+  assert.ok(JSON.stringify(m1).includes('相关灵感'))
+  // @ 二级快照 → 只该条
+  const m2 = mentionMaterial(state, [{ id: 's1', title: '源甲' }])
+  assert.match(JSON.stringify(m2), /甲正文标记串/)
+  assert.doesNotMatch(JSON.stringify(m2), /相关灵感/)
+  // 非法 id 与混合：命中的留下，未命中的静默跳过
+  const m3 = mentionMaterial(state, [{ id: '不存在', title: 'x' }, { id: item2.id, title: item2.title }])
+  assert.equal(m3.length, 1)
+  // 全非法 → null
+  assert.equal(mentionMaterial(state, [{ id: '不存在', title: 'x' }]), null)
+})
+
+test('T06 chatPrompts 成稿页 @ 后 <material> 注入被引内容，未 @ 时无 <material>', () => {
+  const state = seed()
+  const item = state.items[0]
+  const other = state.items[1]
+  other.body = '被引灵感正文标记'
+  item.production = { ...revisable() }
+  const withMention = chatPrompts(state, 'x', { focusId: item.id, now: NOW, mentions: [{ id: other.id, title: other.title }] })
+  assert.match(withMention.user, /<material>.*被引灵感正文标记/)
+  const noMention = chatPrompts(state, 'x', { focusId: item.id, now: NOW })
+  assert.doesNotMatch(noMention.user, /<material>/)
+})
+
+test('T06 全局 dock（focusId 空）提示词保持全库 compactState', () => {
+  const state = seed()
+  state.items[1].title = '无关灵感标题乙'
+  const prompts = chatPrompts(state, 'x', { focusId: null, now: NOW })
+  assert.match(prompts.user, /无关灵感标题乙/)
+})
+
+test('T06 标题字数提示词区间化', () => {
+  const state = seed()
+  assert.match(planPrompts(state, state.items[0], { imageCount: 2, shotCount: 2 }).system, /18 到 28 字/)
+  assert.match(articlePrompts(state, state.items[0], null, null).system, /18 到 28 字/)
 })
 
 test('U14 mergedMaterial 对旧形态容错', () => {
