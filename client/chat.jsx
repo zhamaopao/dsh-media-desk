@@ -319,14 +319,16 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     const hlIndex = nodes.findIndex(n => n.classList.contains('is-hl'))
     if (event.key === 'ArrowDown' && nodes.length) {
       event.preventDefault()
-      const next = Math.min(hlIndex + 1, nodes.length - 1)
+      if (hlIndex >= nodes.length - 1) return true   // 已在最后一行：不下移（用户实测边界）
+      const next = hlIndex + 1
       nodes[hlIndex]?.classList.remove('is-hl'); nodes[next]?.classList.add('is-hl')
       nodes[next]?.scrollIntoView({ block: 'nearest' })
       return true
     }
     if (event.key === 'ArrowUp' && nodes.length) {
       event.preventDefault()
-      const next = Math.max(hlIndex - 1, 0)
+      if (hlIndex <= 0) return true   // 已在第一行：不上移（用户实测边界）
+      const next = hlIndex - 1
       nodes[hlIndex]?.classList.remove('is-hl'); nodes[next]?.classList.add('is-hl')
       nodes[next]?.scrollIntoView({ block: 'nearest' })
       return true
