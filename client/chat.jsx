@@ -414,17 +414,20 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
             if (event.nativeEvent.isComposing) return
             if (onAtKey(event)) return
             if (event.key === 'Backspace') {
-              // T06 删除节奏：光标紧贴完整 token（@标题␣ 单空格收尾）时整块删；双空格状态第一下走原生（删保护空格）
+              // T06 删除节奏：光标紧贴完整 token（@标题␣ 单空格收尾）时整块删；双空格状态第一下走原生（删保护空格）。
+              // 标题可含空格（「的 5 个」），token 边界 = 最近一个 @（不跨更早的 @）到收尾空格
               const ta = event.currentTarget
               if (ta.selectionStart === ta.selectionEnd && !event.altKey && !event.ctrlKey) {
                 const before = ta.value.slice(0, ta.selectionStart)
-                const mm = /@([^\s@]+)\s$/.exec(before)
-                if (mm) {
+                const atPos = before.lastIndexOf('@')
+                const seg = atPos >= 0 ? before.slice(atPos) : ''
+                if (seg.length >= 3 && seg.endsWith(' ') && !seg.endsWith('  ') && /^@\S/.test(seg)) {
+                  // 单空格收尾 = 已成型 token（第一下保护空格已被原生删掉）
                   event.preventDefault()
-                  const start = ta.selectionStart - mm[0].length
+                  const start = ta.selectionStart - seg.length
                   ta.value = ta.value.slice(0, start) + ta.value.slice(ta.selectionEnd)
                   ta.setSelectionRange(start, start)
-                  removeMention(mm[1])
+                  removeMention(seg.slice(1, -1))   // 去掉 @ 与收尾空格 = 标题
                   setText(ta.value)
                   renderMirror()
                 }
