@@ -57,8 +57,24 @@ function renderAtText(message) {
   return html
 }
 
-function Message({ message, canUndoThis }) {
-  if (message.role === 'user') return <div className="md-msg is-user" dangerouslySetInnerHTML={{ __html: renderAtText(message) }} />
+function Message({ message, canUndoThis, onPreview }) {
+  if (message.role === 'user') {
+    // T06 拍板：单引用 chip 悬浮出预览卡，多引用不挂（预览数据从 client state 按 title 反查）
+    const single = Array.isArray(message.mentions) && message.mentions.length === 1 ? message.mentions[0] : null
+    return (
+      <div
+        className="md-msg is-user"
+        dangerouslySetInnerHTML={{ __html: renderAtText(message) }}
+        onMouseEnter={single ? (e) => {
+          const chip = e.target.closest?.('.md-at-chip')
+          if (!chip) return
+          const row = onPreview?.lookup(single)
+          if (row) onPreview.show(row, chip.getBoundingClientRect())
+        } : undefined}
+        onMouseLeave={single ? (e) => { if (e.target.closest?.('.md-at-chip')) onPreview?.hide() } : undefined}
+      />
+    )
+  }
   return (
     <div className="md-msg is-bot">
       <p>{message.text}</p>
@@ -337,6 +353,20 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     sendChat(message, mentions)
     setMentions([])
   }
+  // 消息流 chip 悬浮预览：按 mention id 在 client state 反查完整行（item 或快照），找不到不弹
+  const previewApi = React.useMemo(() => ({
+    lookup(m) {
+      const item = items.find(i => i.id === m.id)
+      if (item) return { id: item.id, title: item.title, kind: item.kind, body: item.body, media: item.media, isSnapshot: false }
+      for (const i of items) {
+        const snap = validSnapshots(i).find(s => s.id === m.id)
+        if (snap) return { id: snap.id, title: snap.title, kind: snap.kind, body: snap.body, media: snap.media, isSnapshot: true, meta: t('快照') }
+      }
+      return null
+    },
+    show(row, anchorRect) { setPreview({ row, anchorRect }) },
+    hide() { setPreview(null) },
+  }), [items])
   const lastBot = [...chat].reverse().find(m => m.role === 'assistant')
 
   return (
@@ -350,7 +380,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
             <h3>{t('说一句话，')}<br />{t('剩下的我来补全。')}</h3>
             <p>{t('选题、灵感、内容、排期、风格和写作标准，都可以直接说。每一步都能撤销。')}</p>
           </div>
-        ) : chat.map(message => <Message key={message.id} message={message} canUndoThis={message === lastBot && message.undoable} />)}
+        ) : chat.map(message => <Message key={message.id} message={message} canUndoThis={message === lastBot && message.undoable} onPreview={previewApi} />)}
         {thinking ? <div className="md-msg is-bot"><span className="md-shimmer">{t('正在处理……')}</span></div> : null}
       </div>
       {suggestions?.length ? (
