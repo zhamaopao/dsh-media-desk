@@ -45,13 +45,17 @@ function Receipt({ receipt }) {
 /** user 气泡渲染：先转义再按 mentions 把 @标题 替换成 chip（T06；无命中的裸 @ 保持普通文本）。 */
 function renderAtText(message) {
   const esc = String(message.text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  // 裸 @ 兜底：消息 text 里的 @token 一律 chip 化（用户追加拍板：历史/未登记的 @ 也统一超链接样式）
+  const bare = [...esc.matchAll(/@([^\s@]{1,40})/g)].map(m => m[1]).filter(t => t)
   const mentions = (Array.isArray(message.mentions) ? message.mentions : [])
     .filter(m => m && typeof m.title === 'string' && esc.includes(`@${m.title}`))
-  if (!mentions.length) return esc
+  const known = new Set(mentions.map(m => m.title))
+  const all = [...mentions.map(m => m.title), ...bare.filter(t => !known.has(t))]
+  if (!all.length) return esc
   let html = esc
   // 长 title 先替换：A 是 B 的前缀时（「夜巡」「夜巡酒保」），短先行会吃掉长 mention 的 @token（审查 Finding 1）
-  for (const m of [...mentions].sort((a, b) => b.title.length - a.title.length)) {
-    const safe = m.title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  for (const title of [...new Set(all)].sort((a, b) => b.length - a.length)) {
+    const safe = title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     html = html.split(`@${safe}`).join(`<span class="md-at-chip"><i>@</i>${safe}</span>`)
   }
   return html
@@ -59,19 +63,26 @@ function renderAtText(message) {
 
 function Message({ message, canUndoThis, onPreview }) {
   if (message.role === 'user') {
-    // T06 拍板：单引用 chip 悬浮出预览卡，多引用不挂（预览数据从 client state 按 id 反查）。
+    // chip 悬浮预览：按 chip 文本反查（已登记 mention 按 id 精确查；裸 @ 按 title 兜底查）。
     // 用 mouseover/mouseout 委托（非 enter/leave）：从气泡正文滑入 chip 不重发 enter，会漏弹/滞留（审查 Major 1）
-    const single = Array.isArray(message.mentions) && message.mentions.length === 1 ? message.mentions[0] : null
+    const hasChip = renderAtText(message).includes('md-at-chip')
+    const mentionOf = (chipTitle) => {
+      const known = (Array.isArray(message.mentions) ? message.mentions : []).find(m => m?.title === chipTitle)
+      if (known) return onPreview?.lookup(known)
+      const byTitle = onPreview?.lookupByTitle?.(chipTitle)
+      return byTitle ?? null
+    }
     return (
       <div
         className="md-msg is-user"
         dangerouslySetInnerHTML={{ __html: renderAtText(message) }}
-        onMouseOver={single ? (e) => {
-          if (!e.target.closest?.('.md-at-chip')) return
-          const row = onPreview?.lookup(single)
-          if (row) onPreview.show(row, e.target.closest('.md-at-chip').getBoundingClientRect())
+        onMouseOver={hasChip ? (e) => {
+          const chip = e.target.closest?.('.md-at-chip')
+          if (!chip) return
+          const row = mentionOf(chip.textContent.replace(/^@/, ''))
+          if (row) onPreview.show(row, chip.getBoundingClientRect())
         } : undefined}
-        onMouseOut={single ? (e) => {
+        onMouseOut={hasChip ? (e) => {
           // relatedTarget 仍在本 chip 内（chip 内部子元素间移动）不收
           if (e.target.closest?.('.md-at-chip') && !e.relatedTarget?.closest?.('.md-at-chip')) onPreview?.hide()
         } : undefined}
@@ -135,11 +146,17 @@ function AtMenu({ mode, subOf, query, items, focusId, onPick, onBack, onHover, o
             }}
             onClick={() => onPick(row)}
           >
-            <span className="ic">{AT_ICONS[row.kind] ?? AT_ICONS.note}</span>
+            <span className={`ic${(row.kind === 'image' || row.kind === 'video') && row.media?.src ? ' is-media' : ''}`}>
+              {row.kind === 'image' && row.media?.src
+                ? <img className="md-media" src={row.media.src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.target.parentElement.classList.remove('is-media'); e.target.outerHTML = (row.title?.trim()?.[0] ?? AT_ICONS.image) }} />
+                : row.kind === 'video' && row.media?.src
+                  ? <img className="md-media" src={row.media.poster || row.media.src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.target.parentElement.classList.remove('is-media'); e.target.outerHTML = (row.title?.trim()?.[0] ?? AT_ICONS.video) }} />
+                  : (row.title?.trim()?.[0] ?? AT_ICONS.note)}
+            </span>
             <span className="tt">{row.title}</span>
             {row.isCurrent ? <span className="pin">{t('当前')}</span> : null}
             <span className="meta">{row.isCurrent ? t('当前灵感') : row.meta ?? AT_LABEL(row.kind)}</span>
-            {row.hasSub ? <span className="tab-hint">Tab ⏎</span> : null}
+            {row.hasSub ? <span className="tab-hint">{t('Tab 进入灵感')}</span> : null}
           </div>
         ))}
       </div>
@@ -162,7 +179,7 @@ const previewEl = { node: null }   // 模块级单例：body 直挂的浮卡元�
 function showPreviewCard(row, anchorRect, hide) {
   if (!previewEl.node) {
     previewEl.node = document.createElement('div')
-    previewEl.node.className = 'md-at-pop'
+    previewEl.node.className = 'md-at-pop md-root md-at-pop-root'   // md-root 取回 token 作用域；md-at-pop-root 抵消 .md-root 的 flex/height:100% 布局副作用
     document.body.appendChild(previewEl.node)
   }
   const el = previewEl.node
@@ -172,18 +189,26 @@ function showPreviewCard(row, anchorRect, hide) {
   const title = esc(row.title)
   const kind = esc(row.meta ?? AT_LABEL(row.kind))
   const src = row.media?.src ? (row.kind === 'video' ? (row.media.poster || null) : row.media.src) : null
-  el.innerHTML = `${media ? `<div class="md-card-media">${src
-    ? `<img class="md-media" src="${esc(src)}" alt="" onerror="this.outerHTML='<div class=&quot;md-media-fallback&quot;>🖼️</div>'">`
-    : `<div class="md-media-fallback">${AT_ICONS[row.kind] ?? '🖼️'}</div>`}</div>` : ''}` +
-    `<h4>${title}<span class="kind">${kind}</span></h4>` +
+  // 素材库卡片同构（用户拍板：直接拿素材库的来用）——媒体区 + note/quote 排版
+  el.innerHTML = `${media && src ? `<div class="md-card-media"><img class="md-media" src="${esc(src)}" alt="" onerror="this.outerHTML='<div class=&quot;md-media-fallback&quot;>🖼️</div>'"></div>` : ''}` +
     (row.kind === 'quote'
       ? `<div class="md-card-quote">${esc(row.body || row.title)}</div>`
-      : `<p>${esc(row.body || '')}</p>`)
+      : `<div class="md-card-note"><h4>${title}<span class="kind">${kind}</span></h4>${row.body && !media ? `<p>${esc(row.body)}</p>` : ''}</div>`)
+  // 媒体区 1:1 裁剪（用户拍板：预览图统一 1:1）
+  el.classList.remove('is-no-media')   // 单例复用：先清上一行的标记
+  const mediaBox = el.querySelector('.md-card-media')
+  if (mediaBox) mediaBox.style.aspectRatio = '1 / 1'
+  else el.classList.add('is-no-media')   // 文本类无媒体区时给出满卡背景（问题3：没有背景）
   const w = 236, gap = 10
   const leftFit = anchorRect.right + gap + w <= window.innerWidth - 8
   el.style.display = 'block'
   el.style.left = `${leftFit ? anchorRect.right + gap : anchorRect.left - gap - w}px`
+  // 图片异步加载会撑高浮卡：夹界放到 img.onload 后重算一次（问题2 根因）
   el.style.top = `${Math.max(8, Math.min(anchorRect.top - 4, window.innerHeight - el.offsetHeight - 8))}px`
+  const img = el.querySelector('img.md-media')
+  if (img) img.onload = () => {
+    el.style.top = `${Math.max(8, Math.min(anchorRect.top - 4, window.innerHeight - el.offsetHeight - 8))}px`
+  }
   el.onmousedown = e => e.stopPropagation()
   el.onmouseleave = hide
 }
@@ -359,13 +384,22 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     sendChat(message, mentions)
     setMentions([])
   }
-  // 消息流 chip 悬浮预览：按 mention id 在 client state 反查完整行（item 或快照），找不到不弹
+  // 消息流 chip 悬浮预览：已登记 mention 按 id 精确反查；裸 @ chip 按 title 兜底（用户追加拍板：历史消息 @ 也统一超链接样式）
   const previewApi = React.useMemo(() => ({
     lookup(m) {
       const item = items.find(i => i.id === m.id)
       if (item) return { id: item.id, title: item.title, kind: item.kind, body: item.body, media: item.media, isSnapshot: false }
       for (const i of items) {
         const snap = validSnapshots(i).find(s => s.id === m.id)
+        if (snap) return { id: snap.id, title: snap.title, kind: snap.kind, body: snap.body, media: snap.media, isSnapshot: true, meta: t('快照') }
+      }
+      return null
+    },
+    lookupByTitle(title) {
+      const item = items.find(i => i.title === title)
+      if (item) return { id: item.id, title: item.title, kind: item.kind, body: item.body, media: item.media, isSnapshot: false }
+      for (const i of items) {
+        const snap = validSnapshots(i).find(s => s.title === title)
         if (snap) return { id: snap.id, title: snap.title, kind: snap.kind, body: snap.body, media: snap.media, isSnapshot: true, meta: t('快照') }
       }
       return null

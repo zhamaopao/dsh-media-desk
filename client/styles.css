@@ -1058,24 +1058,33 @@ body[data-ds-dark-theme] { --at-ref: #7aaaff; }   /* 宿主手动切暗色时跟
 .md-at-menu-head { padding: 9px 12px 7px; font-size: 11px; color: var(--ink3); border-bottom: 1px solid var(--line); display: flex; gap: 4px; align-items: center; }
 .md-at-menu-head button { color: var(--primary); font-size: 11px; }
 .md-at-list { max-height: 264px; overflow-y: auto; padding: 5px; }
-.md-at-item { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 10px; font-size: 13px; cursor: pointer; }
+.md-at-item { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 10px; font-size: 13px; line-height: 30px; cursor: pointer; }   /* 行高随 1:1 缩略块（用户拍板：行高酌情调高） */
 .md-at-item.is-hl { background: var(--active); }
-.md-at-item .ic { flex: none; width: 26px; height: 26px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: var(--hover); color: var(--ink2); }
+.md-at-item .ic { flex: none; width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: var(--hover); color: var(--ink2); overflow: hidden; font-size: 14px; }
+.md-at-item .ic.is-media { width: 30px; height: 30px; border-radius: 8px; }
+.md-at-item .ic.is-media .md-media { width: 100%; height: 100%; object-fit: cover; }   /* 媒体行占位 = 预览图 1:1 裁剪（用户拍板：icon 换缩略图） */
 .md-at-item .tt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .md-at-item .meta, .md-at-item .pin { flex: none; font-size: 10.5px; color: var(--ink4); }
 .md-at-item .pin { color: var(--primary); border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent); border-radius: 5px; padding: 0 5px; }
 .md-at-item .tab-hint { flex: none; font-size: 10.5px; color: var(--ink4); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+.md-at-item .ic:not(.is-media) { }   /* 非媒体占位 = 标题首字（用户拍板 4），由 JS 填充 */
 .md-at-empty { padding: 18px 12px; text-align: center; font-size: 12.5px; color: var(--ink3); }
 .md-at-mirror { position: absolute; pointer-events: none; font: inherit; color: transparent; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; padding: 5px 0; }   /* 与 .md-composer textarea 同 padding，镜像不补齐会垂直错位（审查 Important 1） */
 .md-at-mirror b { color: var(--at-ref); font-weight: 400; padding: 0 4px; border-radius: 4px; }
-.md-at-chip { display: inline-block; color: var(--at-ref); background: transparent; border-radius: 4px; padding: 0 4px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: baseline; }   /* inline-block 让截断链路生效（审查 Finding 2）；长标题截断（Task4 审查 Minor②） */
+.md-at-chip { display: inline-block; color: var(--at-ref); background: transparent; border-radius: 4px; padding: 0 4px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: baseline; line-height: inherit; }   /* line-height 继承气泡（追加问题3：chip 蓝字默认行高偏小导致视觉上移） */
 .md-at-chip i { font-style: normal; font-weight: 500; }   /* @ 记号加粗，mock .k 同语义 */
 .md-at-chip:hover { background: color-mix(in srgb, var(--at-ref) 14%, transparent); }
 .md-msg.is-user .md-at-chip { color: var(--at-ref); }
-/* 预览浮卡：md-card 同源视觉 */
-.md-at-pop { position: fixed; width: 236px; z-index: 45; border-radius: var(--r-xl); background: var(--card); box-shadow: var(--dsw-elevation-soft); overflow: hidden; }
+/* 预览浮卡：md-card 同源视觉（挂 md-root 类取回 token 作用域；md-at-pop-root 抵消 .md-root 的 flex/height:100% 布局副作用；文本类 is-no-media 补满卡内衬背景） */
+.md-at-pop.md-at-pop-root { display: none; position: fixed; width: 236px; height: auto; flex: none; overflow: clip; border-radius: var(--r-xl); background: var(--card); box-shadow: var(--dsw-elevation-soft); }
+.md-at-pop.md-at-pop-root[style*="block"] { display: block; }
+.md-at-pop.is-no-media { background: var(--card); }
+.md-at-pop.is-no-media .md-card-note { background: var(--hover); margin: 6px; border-radius: 14px; padding: 10px 6px 2px; }
 .md-at-pop .md-card-media { margin: 6px 6px 0; border-radius: 14px; overflow: hidden; background: var(--hover); }
+.md-at-pop .md-card-media .md-media { width: 100%; height: 100%; object-fit: cover; }   /* 1:1 容器内满铺裁剪（用户实测：img 自身高度 > 容器时撑爆 aspectRatio 盒） */
+.md-at-pop .md-card-note h4 { font-size: 13px; font-weight: 600; margin: 0 6px 4px; display: flex; align-items: center; gap: 5px; }
 .md-at-pop h4 { font-size: 13px; font-weight: 600; margin: 8px 12px 4px; display: flex; align-items: center; gap: 5px; }
 .md-at-pop .kind { flex: none; font-size: 10px; color: var(--ink3); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-weight: 400; }
 .md-at-pop p { font-size: 12px; line-height: 17px; color: var(--ink2); margin: 0 12px 10px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.md-at-pop .md-card-note p { margin: 0 6px 8px; }
 .md-at-pop .md-card-quote { font-family: var(--serif); margin: 4px 12px 12px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

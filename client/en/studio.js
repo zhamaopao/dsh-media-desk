@@ -284,5 +284,6 @@ export const STUDIO = {
   '引用': 'Quote',
   '快照': 'Snapshot',
   '当前灵感': 'Current idea',
+  'Tab 进入灵感': 'Tab to open',
 }
 
