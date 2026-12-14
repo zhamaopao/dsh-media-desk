@@ -452,7 +452,6 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
           />
         ) : null}
       </form>
-      {preview?.row ? <MentionPreview row={preview.row} anchorRect={preview.anchorRect} onDone={() => hidePreviewCard()} /> : null}
     </div>
   )
 }
