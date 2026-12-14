@@ -3,6 +3,26 @@ import React from 'react'
 import { clearChat, openItem, sendChat, setDesk, undo, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { Icon, IconButton } from './ui.jsx'
+import { Media } from './card.jsx'
+
+// ---- T06 对话 @ 引用 ----
+// kind 图标（AtMenu 与预览浮卡共用）：与素材墙 kind- 类同一套语义
+const AT_ICONS = { image: '🖼️', video: '🎬', web: '🔗', quote: '💬', note: '📝' }
+
+/** 二级列表用的快照有效性过滤：与 src/ai.js isSnapshotValid 同款字段门槛（client 侧独立实现）。 */
+function validSnapshots(item) {
+  return (Array.isArray(item?.merges) ? item.merges : []).filter(m => m && typeof m.id === 'string' && typeof m.title === 'string' && typeof m.body === 'string' && typeof m.mergedAt === 'string')
+}
+
+/** @ 过滤：query 空格分词，每词命中 title 或 tags 之一（AND）。 */
+function atFilter(rows, query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return rows
+  return rows.filter(row => {
+    const hay = [row.title.toLowerCase(), ...(row.tags ?? []).map(x => String(x).toLowerCase())]
+    return words.every(w => hay.some(h => h.includes(w)))
+  })
+}
 
 const SUGGESTIONS = [
   '记一下：地铁广告牌那句「慢一点也算到达」可以当开头',
@@ -38,15 +58,117 @@ function Message({ message, canUndoThis }) {
   )
 }
 
+/** @ 联想菜单（T06）：一级全库灵感（当前灵感置顶），Tab 进该灵感素材库。交互基准 = mock-交互稿.html。 */
+function AtMenu({ mode, subOf, query, items, focusId, onPick, onBack, onHover, onLeavePreview }) {
+  const rows = React.useMemo(() => {
+    if (mode === 'sub') {
+      const snaps = validSnapshots(subOf).map(m => ({ id: m.id, title: m.title, kind: m.kind, tags: m.tags, meta: t('快照'), isSnapshot: true, hasSub: false }))
+      return atFilter(snaps, query)
+    }
+    const list = [...items]
+      .sort((a, b) => (a.id === focusId ? -1 : b.id === focusId ? 1 : Date.parse(b.createdAt) - Date.parse(a.createdAt)))
+      .map(i => ({ id: i.id, title: i.title, kind: i.kind, tags: i.tags, isCurrent: i.id === focusId, hasSub: validSnapshots(i).length > 0, isSnapshot: false }))
+    return atFilter(list, query)
+  }, [mode, subOf, query, items, focusId])
+  const hlRef = React.useRef(0)
+  hlRef.current = Math.min(hlRef.current, Math.max(0, rows.length - 1))
+
+  return (
+    <div className="md-at-menu">
+      <div className="md-at-menu-head">
+        {mode === 'sub' ? (
+          <>
+            <button type="button" onClick={onBack}>{t('← 返回')}</button>
+            <span>{subOf?.title} · {t('素材库 {n} 条', { n: rows.length })}</span>
+          </>
+        ) : <span>{t('全部灵感')}</span>}
+      </div>
+      <div className="md-at-list" onMouseLeave={() => onLeavePreview?.()}>
+        {rows.length === 0 ? (
+          <div className="md-at-empty">{t('没有匹配「{q}」的灵感', { q: query })}</div>
+        ) : rows.map((row, i) => (
+          <div
+            key={`${row.id}-${i}`}
+            className={`md-at-item${i === hlRef.current ? ' is-hl' : ''}`}
+            data-at-id={row.id}
+            onMouseEnter={e => {
+              const list = e.currentTarget.parentElement
+              list.querySelectorAll('.md-at-item').forEach((el, j) => el.classList.toggle('is-hl', j === i))
+              hlRef.current = i
+              onHover(row, e.currentTarget.getBoundingClientRect())
+            }}
+            onClick={() => onPick(row)}
+          >
+            <span className="ic">{AT_ICONS[row.kind] ?? AT_ICONS.note}</span>
+            <span className="tt">{row.title}</span>
+            {row.isCurrent ? <span className="pin">{t('当前')}</span> : null}
+            <span className="meta">{row.isCurrent ? t('当前灵感') : row.meta ?? AT_LABEL(row.kind)}</span>
+            {row.hasSub ? <span className="tab-hint">Tab ⏎</span> : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function AT_LABEL(kind) {
+  return kind === 'image' ? t('图片') : kind === 'video' ? t('视频') : kind === 'web' ? t('网页') : kind === 'quote' ? t('引用') : t('笔记')
+}
+
+/**
+ * @ 引用预览浮卡（T06）：body 层 portal——菜单滚动容器 overflow 会裁掉行内子元素（mock 踩坑 6）。
+ * 定位右弹为主、贴右缘左弹；垂直夹界（全屏防遮挡拍板）；md-card 同源视觉。
+ */
+function MentionPreview({ row, anchorRect, onDone }) {
+  const ref = React.useRef(null)
+  React.useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || !anchorRect) return
+    const w = 236, gap = 10
+    const leftFit = anchorRect.right + gap + w <= window.innerWidth - 8
+    el.style.left = `${leftFit ? anchorRect.right + gap : anchorRect.left - gap - w}px`
+    el.style.top = `${Math.max(8, Math.min(anchorRect.top - 4, window.innerHeight - el.offsetHeight - 8))}px`
+  }, [anchorRect, row])
+  React.useEffect(() => {
+    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) onDone() }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [onDone])
+  if (!row) return null
+  const media = row.kind === 'image' || row.kind === 'video'
+  return (
+    <div className="md-at-pop" ref={ref}>
+      {media ? (
+        <div className="md-card-media">
+          {row.media?.src
+            ? <Media item={row} />
+            : <div className="md-media-fallback">{AT_ICONS[row.kind] ?? '🖼️'}</div>}
+        </div>
+      ) : null}
+      <h4>{row.title}<span className="kind">{row.meta ?? AT_LABEL(row.kind)}</span></h4>
+      {row.kind === 'quote'
+        ? <div className="md-card-quote">{row.body || row.title}</div>
+        : <p>{row.body || (media ? (row.kind === 'video' ? t('视频') : t('图片')) : '')}</p>}
+    </div>
+  )
+}
+
 /** 对话面板：首页的助手和成稿工作区共用。每条灵感有自己的对话。 */
 export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, disabled = false, intro = true }) {
   const all = useDesk(s => s.state.chat)
   const chat = React.useMemo(() => all.filter(m => (m.itemId ?? null) === (itemId ?? null)), [all, itemId])
   const thinking = useDesk(s => s.thinking)
   const quote = useDesk(s => s.chatQuote)
+  const items = useDesk(s => s.state.items)
   const [text, setText] = React.useState('')
+  // T06 @ 引用：at = { mode:'root'|'sub', subOf, query, pending:{start,end} } | null
+  const [at, setAt] = React.useState(null)
+  const [mentions, setMentions] = React.useState([])
+  const [preview, setPreview] = React.useState(null)   // { row, anchorRect }——菜单候选悬浮预览
   const scroller = React.useRef(null)
   const input = React.useRef(null)
+  const mirror = React.useRef(null)
+  const atOpen = Boolean(at)
 
   React.useEffect(() => {
     if (scroller.current) scroller.current.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })
@@ -61,11 +183,125 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     if (quote) input.current?.focus()
   }, [quote])
 
+  // ---- T06 @ 引用：检测 / 镜像层 / 键盘仲裁 / 删除节奏（交互逻辑照抄 mock-交互稿.html） ----
+  const renderMirror = () => {
+    const el = mirror.current
+    if (!el) return
+    const raw = input.current?.value ?? ''
+    let html = raw.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    html = html.replace(/@[^\s@]+\s+/g, m => `<b>${m}</b>`).replace(/@[^\s@]+$/, m => `<b>${m}</b>`)
+    el.innerHTML = html + '&#8203;'
+    const ta = input.current
+    if (ta) {
+      const r = ta.getBoundingClientRect()
+      const p = el.parentElement.getBoundingClientRect()
+      el.style.left = `${r.left - p.left}px`
+      el.style.top = `${r.top - p.top}px`
+      el.style.width = `${r.width}px`
+      el.style.height = `${r.height}px`
+    }
+  }
+  React.useEffect(() => {
+    const onResize = () => renderMirror()
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  const detect = () => {
+    const ta = input.current
+    if (!ta) return
+    if (!itemId) { setAt(null); return }   // @ 只在成稿页会话启用（拍板 5）
+    const pos = ta.selectionStart
+    const m = /(^|\s)@([^\s@]*)$/.exec(ta.value.slice(0, pos))
+    if (m) {
+      const pending = { start: pos - m[2].length - 1, end: pos }
+      setAt(prev => ({ mode: prev?.mode ?? 'root', subOf: prev?.mode === 'sub' ? prev.subOf : null, query: m[2], pending }))
+    } else setAt(null)
+    renderMirror()
+  }
+
+  const pick = (row) => {
+    const ta = input.current
+    if (!ta || !at?.pending) return
+    const { start, end } = at.pending
+    ta.value = `${ta.value.slice(0, start)}@${row.title}  ${ta.value.slice(end)}`
+    const pos = start + row.title.length + 3
+    ta.setSelectionRange(pos, pos)
+    setMentions(prev => (prev.some(x => x.id === row.id) ? prev : [...prev, { id: row.id, title: row.title }]))
+    setAt(null)
+    setPreview(null)
+    renderMirror()
+    ta.focus()
+    setText(ta.value)
+  }
+
+  const removeMention = (title) => setMentions(prev => prev.filter(x => x.title !== title))
+
+  const onAtKey = (event) => {
+    if (!atOpen) return false
+    const list = document.querySelector('.md-at-menu .md-at-list')
+    const nodes = list ? [...list.querySelectorAll('.md-at-item')] : []
+    const hlIndex = nodes.findIndex(n => n.classList.contains('is-hl'))
+    if (event.key === 'ArrowDown' && nodes.length) {
+      event.preventDefault()
+      const next = Math.min(hlIndex + 1, nodes.length - 1)
+      nodes[hlIndex]?.classList.remove('is-hl'); nodes[next]?.classList.add('is-hl')
+      nodes[next]?.scrollIntoView({ block: 'nearest' })
+      return true
+    }
+    if (event.key === 'ArrowUp' && nodes.length) {
+      event.preventDefault()
+      const next = Math.max(hlIndex - 1, 0)
+      nodes[hlIndex]?.classList.remove('is-hl'); nodes[next]?.classList.add('is-hl')
+      nodes[next]?.scrollIntoView({ block: 'nearest' })
+      return true
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      if (at.mode === 'root') {
+        const row = rowsAt(hlIndex)
+        if (row?.hasSub) setAt({ mode: 'sub', subOf: items.find(i => i.id === row.id), query: '', pending: at.pending })
+      }
+      return true
+    }
+    if (event.key === 'Backspace' && at.mode === 'sub') {
+      event.preventDefault()
+      setAt({ mode: 'root', subOf: null, query: '', pending: at.pending })
+      return true
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      const row = rowsAt(hlIndex)
+      if (row) pick(row)
+      return true
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      setAt(null)
+      setPreview(null)
+      return true
+    }
+    return false
+  }
+  // 键盘选中：按当前高亮行 DOM 的 data-id 反查行数据（与 AtMenu 渲染序一致）
+  const rowsAt = (index) => {
+    const list = document.querySelector('.md-at-menu .md-at-list')
+    const node = list?.querySelectorAll('.md-at-item')[index]
+    if (!node) return null
+    const id = node.dataset.atId
+    if (at.mode === 'sub') return validSnapshots(at.subOf).map(m => ({ id: m.id, title: m.title, kind: m.kind, tags: m.tags, meta: t('快照'), isSnapshot: true, hasSub: false })).find(r => r.id === id)
+    const sorted = [...items].sort((a, b) => (a.id === itemId ? -1 : b.id === itemId ? 1 : Date.parse(b.createdAt) - Date.parse(a.createdAt)))
+    return atFilter(sorted.map(i => ({ id: i.id, title: i.title, kind: i.kind, tags: i.tags, isCurrent: i.id === itemId, hasSub: validSnapshots(i).length > 0, isSnapshot: false })), at.query).find(r => r.id === id)
+  }
+
   const send = (value) => {
     const message = (value ?? text).trim()
     if (!message || thinking || disabled) return
     setText('')
-    sendChat(message)
+    setAt(null)
+    setPreview(null)
+    sendChat(message, mentions)
+    setMentions([])
   }
   const lastBot = [...chat].reverse().find(m => m.role === 'assistant')
 
@@ -96,6 +332,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
             <button type="button" aria-label={t('取消引用')} onClick={() => setDesk({ chatQuote: null })}><Icon name="close" size={11} /></button>
           </div>
         ) : null}
+        <div className="md-at-mirror" ref={mirror} aria-hidden="true" />
         <textarea
           ref={input}
           rows={1}
@@ -103,16 +340,52 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
           value={text}
           disabled={disabled}
           placeholder={placeholder}
-          onChange={e => setText(e.target.value)}
+          onChange={e => { setText(e.target.value); detect() }}
+          onClick={detect}
+          onKeyUp={e => { if (!e.nativeEvent.isComposing) detect() }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (event.nativeEvent.isComposing) return
+            if (onAtKey(event)) return
+            if (event.key === 'Backspace') {
+              // T06 删除节奏：光标紧贴完整 token（@标题␣ 单空格收尾）时整块删；双空格状态第一下走原生（删保护空格）
+              const ta = event.currentTarget
+              if (ta.selectionStart === ta.selectionEnd && !event.altKey && !event.ctrlKey) {
+                const before = ta.value.slice(0, ta.selectionStart)
+                const mm = /@([^\s@]+)\s$/.exec(before)
+                if (mm) {
+                  event.preventDefault()
+                  const start = ta.selectionStart - mm[0].length
+                  ta.value = ta.value.slice(0, start) + ta.value.slice(ta.selectionEnd)
+                  ta.setSelectionRange(start, start)
+                  removeMention(mm[1])
+                  setText(ta.value)
+                  renderMirror()
+                }
+              }
+              return
+            }
+            if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault()
               send()
             }
           }}
         />
         <button type="submit" className="md-send" aria-label={t('发送')} disabled={!text.trim() || thinking || disabled}><Icon name="send" size={15} /></button>
+        {atOpen && itemId ? (
+          <AtMenu
+            mode={at.mode}
+            subOf={at.subOf}
+            query={at.query}
+            items={items}
+            focusId={itemId}
+            onPick={pick}
+            onBack={() => setAt({ mode: 'root', subOf: null, query: '', pending: at.pending })}
+            onHover={(row, anchorRect) => setPreview({ row, anchorRect })}
+            onLeavePreview={() => setPreview(null)}
+          />
+        ) : null}
       </form>
+      {preview ? <MentionPreview row={preview.row} anchorRect={preview.anchorRect} onDone={() => setPreview(null)} /> : null}
     </div>
   )
 }

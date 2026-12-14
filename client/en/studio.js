@@ -274,5 +274,15 @@ export const STUDIO = {
   '上传后并入素材库': 'Upload and merge into the library',
   '上传并入素材库': 'Upload to library',
   '已并入素材库': 'Merged into the library',
+
+  // T06 对话 @ 引用
+  '当前': 'Current',
+  '全部灵感': 'All ideas',
+  '素材库 {n} 条': '{n} in library',
+  '← 返回': '← Back',
+  '没有匹配「{q}」的灵感': 'No ideas matching “{q}”',
+  '引用': 'Quote',
+  '快照': 'Snapshot',
+  '当前灵感': 'Current idea',
 }
 
