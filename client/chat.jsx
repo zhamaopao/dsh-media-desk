@@ -59,19 +59,22 @@ function renderAtText(message) {
 
 function Message({ message, canUndoThis, onPreview }) {
   if (message.role === 'user') {
-    // T06 拍板：单引用 chip 悬浮出预览卡，多引用不挂（预览数据从 client state 按 title 反查）
+    // T06 拍板：单引用 chip 悬浮出预览卡，多引用不挂（预览数据从 client state 按 id 反查）。
+    // 用 mouseover/mouseout 委托（非 enter/leave）：从气泡正文滑入 chip 不重发 enter，会漏弹/滞留（审查 Major 1）
     const single = Array.isArray(message.mentions) && message.mentions.length === 1 ? message.mentions[0] : null
     return (
       <div
         className="md-msg is-user"
         dangerouslySetInnerHTML={{ __html: renderAtText(message) }}
-        onMouseEnter={single ? (e) => {
-          const chip = e.target.closest?.('.md-at-chip')
-          if (!chip) return
+        onMouseOver={single ? (e) => {
+          if (!e.target.closest?.('.md-at-chip')) return
           const row = onPreview?.lookup(single)
-          if (row) onPreview.show(row, chip.getBoundingClientRect())
+          if (row) onPreview.show(row, e.target.closest('.md-at-chip').getBoundingClientRect())
         } : undefined}
-        onMouseLeave={single ? (e) => { if (e.target.closest?.('.md-at-chip')) onPreview?.hide() } : undefined}
+        onMouseOut={single ? (e) => {
+          // relatedTarget 仍在本 chip 内（chip 内部子元素间移动）不收
+          if (e.target.closest?.('.md-at-chip') && !e.relatedTarget?.closest?.('.md-at-chip')) onPreview?.hide()
+        } : undefined}
       />
     )
   }
