@@ -1069,6 +1069,8 @@ body[data-ds-dark-theme] { --at-ref: #7aaaff; }   /* 宿主手动切暗色时跟
 .md-at-mirror { position: absolute; pointer-events: none; font: inherit; color: transparent; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; padding: 5px 0; }   /* 与 .md-composer textarea 同 padding，镜像不补齐会垂直错位（审查 Important 1） */
 .md-at-mirror b { color: var(--at-ref); font-weight: 400; padding: 0 4px; border-radius: 4px; }
 .md-at-chip { color: var(--at-ref); background: transparent; border-radius: 4px; padding: 0 4px; }
+.md-at-chip i { font-style: normal; font-weight: 500; }   /* @ 记号加粗，mock .k 同语义 */
+.md-at-chip { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: baseline; }   /* 长标题截断（Task4 审查 Minor②） */
 .md-at-chip:hover { background: color-mix(in srgb, var(--at-ref) 14%, transparent); }
 .md-msg.is-user .md-at-chip { color: var(--at-ref); }
 /* 预览浮卡：md-card 同源视觉 */

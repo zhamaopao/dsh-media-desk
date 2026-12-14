@@ -42,8 +42,22 @@ function Receipt({ receipt }) {
   )
 }
 
+/** user 气泡渲染：先转义再按 mentions 把 @标题 替换成 chip（T06；无命中的裸 @ 保持普通文本）。 */
+function renderAtText(message) {
+  const esc = String(message.text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const mentions = (Array.isArray(message.mentions) ? message.mentions : [])
+    .filter(m => m && typeof m.title === 'string' && esc.includes(`@${m.title}`))
+  if (!mentions.length) return esc
+  let html = esc
+  for (const m of mentions) {
+    const safe = m.title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    html = html.split(`@${safe}`).join(`<span class="md-at-chip"><i>@</i>${safe}</span>`)
+  }
+  return html
+}
+
 function Message({ message, canUndoThis }) {
-  if (message.role === 'user') return <div className="md-msg is-user">{message.text}</div>
+  if (message.role === 'user') return <div className="md-msg is-user" dangerouslySetInnerHTML={{ __html: renderAtText(message) }} />
   return (
     <div className="md-msg is-bot">
       <p>{message.text}</p>
@@ -120,6 +134,7 @@ function AT_LABEL(kind) {
 /**
  * @ 引用预览浮卡（T06）：body 层 portal——菜单滚动容器 overflow 会裁掉行内子元素（mock 踩坑 6）。
  * 定位右弹为主、贴右缘左弹；垂直夹界（全屏防遮挡拍板）；md-card 同源视觉。
+ * 消息流单引用 chip 的悬浮预览也走本组件（多引用 chip 不挂——拍板）。
  */
 function MentionPreview({ row, anchorRect, onDone }) {
   const ref = React.useRef(null)
