@@ -178,7 +178,8 @@ ${OP_DOC}
       const item = state.items.find(i => i.id === m.id)
       if (!item) continue
       seen.add(m.id)
-      mentioned.push(briefOf(item))
+      // 已进 <material> 的条目只留 id（ops 定位用）——标题/tags 等已在 material 全文里，不双写
+      mentioned.push({ id: item.id })
     }
     dataBlock = JSON.stringify({
       items: focused ? [briefOf(focused), ...mentioned] : mentioned,
@@ -213,7 +214,8 @@ export function mergedMaterial(item) {
 
 /**
  * 对话里被 @ 的引用转成提示词素材（DESIGN §3.3）。按 mentions 顺序遍历：
- * id 命中一级灵感 → 灵感正文 + 其素材库全量快照；id 命中某条素材库快照 → 只带该条；
+ * id 命中一级灵感 → 灵感完整内容 + 其素材库全量快照（子素材）；id 命中某条素材库快照 → 只带该条。
+ * 两种命中统一形状 {标题, 正文, 类型, 来源, 标签, 子素材}（用户拍板：@ 什么都传一致结构，@ 总需求额外带全部子素材）；
  * 都不命中静默跳过；一条都没有时返回 null。
  */
 export function mentionMaterial(state, mentions) {
@@ -223,14 +225,14 @@ export function mentionMaterial(state, mentions) {
     const item = state.items.find(i => i.id === m.id)
     if (item) {
       seen.add(m.id)
-      return { 灵感: item.title, 补充: item.body, 标签: item.tags, 来源: item.source, 链接: item.url, 相关灵感: mergedMaterial(item) }
+      return { 标题: item.title, 正文: item.body, 类型: item.kind, 来源: item.source ?? null, 标签: item.tags ?? [], 子素材: mergedMaterial(item) }
     }
     const snapshot = state.items
       .map(i => (Array.isArray(i.merges) ? i.merges.filter(isSnapshotValid).find(s => s.id === m.id) : null))
       .find(Boolean)
     if (snapshot) {
       seen.add(m.id)
-      return { 标题: snapshot.title, 正文: snapshot.body, 类型: snapshot.kind, 来源: snapshot.source ?? null, 标签: snapshot.tags ?? [] }
+      return { 标题: snapshot.title, 正文: snapshot.body, 类型: snapshot.kind, 来源: snapshot.source ?? null, 标签: snapshot.tags ?? [], 子素材: null }
     }
     return null
   }).filter(Boolean)

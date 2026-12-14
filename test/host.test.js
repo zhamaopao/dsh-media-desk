@@ -1288,19 +1288,44 @@ test('T06 mentionMaterial：@ 灵感带其素材库全量快照，@ 快照只带
   item.merges = [
     { id: 's1', title: '源甲', body: '甲正文标记串', kind: 'note', source: '测试', tags: ['标签一'], mergedAt: NOW.toISOString(), mergedFrom: '画布' },
   ]
+  // 给 item.merges 挂到被 @ 的灵感上（merges 在 item 上，不是 item2）
   const item2 = state.items[1]
-  // @ 一级灵感 → 该灵感正文 + merges 全量
+  item2.merges = item.merges
+  // @ 一级灵感 → 统一形状 {标题,正文,类型,来源,标签,子素材}，子素材 = merges 全量（拍板：@ 总需求带所有子素材）
   const m1 = mentionMaterial(state, [{ id: item2.id, title: item2.title }])
-  assert.ok(JSON.stringify(m1).includes('相关灵感'))
-  // @ 二级快照 → 只该条
+  assert.equal(m1.length, 1)
+  assert.equal(m1[0].标题, item2.title)
+  assert.ok(m1[0].正文 !== undefined)
+  assert.ok(Array.isArray(m1[0].子素材) && m1[0].子素材.length >= 1, '总需求带全部子素材')
+  // @ 二级快照 → 同形状，子素材为 null
   const m2 = mentionMaterial(state, [{ id: 's1', title: '源甲' }])
   assert.match(JSON.stringify(m2), /甲正文标记串/)
-  assert.doesNotMatch(JSON.stringify(m2), /相关灵感/)
+  assert.equal(m2[0].子素材, null)
+  // 两类形状字段完全一致（用户拍板：@ 什么都传一致结构）
+  assert.deepEqual(Object.keys(m1[0]).sort(), Object.keys(m2[0]).sort())
   // 非法 id 与混合：命中的留下，未命中的静默跳过
   const m3 = mentionMaterial(state, [{ id: '不存在', title: 'x' }, { id: item2.id, title: item2.title }])
   assert.equal(m3.length, 1)
   // 全非法 → null
   assert.equal(mentionMaterial(state, [{ id: '不存在', title: 'x' }]), null)
+})
+
+test('T06 <data> 被引条目只留 id（正文在 <material> 不双写）', () => {
+  const state = seed()
+  const item = state.items[0]
+  const other = state.items[1]
+  other.title = '被引灵感标题丁'
+  other.body = '被引灵感正文标记'
+  item.production = { ...revisable() }
+  const prompts = chatPrompts(state, 'x', { focusId: item.id, now: NOW, mentions: [{ id: other.id, title: other.title }] })
+  const data = /<data>([\s\S]*?)<\/data>/.exec(prompts.user)[1]
+  const items = JSON.parse(data).items
+  assert.equal(items.length, 2)
+  const mentioned = items.find(i => i.id === other.id)
+  // 只留 id，无标题/正文双写
+  assert.deepEqual(mentioned, { id: other.id })
+  // material 里仍是全文
+  assert.match(prompts.user, /<material>.*被引灵感正文标记/)
 })
 
 test('T06 chatPrompts 成稿页 @ 后 <material> 注入被引内容，未 @ 时无 <material>', () => {
