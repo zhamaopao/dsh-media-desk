@@ -167,11 +167,13 @@ function showPreviewCard(row, anchorRect, hide) {
   }
   const el = previewEl.node
   const media = row.kind === 'image' || row.kind === 'video'
-  const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  // esc 补引号（终审 M2 防御纵深）；video 用 poster（终审 I2：video.src 是视频地址，img 必裂图）
+  const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
   const title = esc(row.title)
   const kind = esc(row.meta ?? AT_LABEL(row.kind))
-  el.innerHTML = `${media ? `<div class="md-card-media">${row.media?.src
-    ? `<img class="md-media" src="${esc(row.media.src)}" alt="">`
+  const src = row.media?.src ? (row.kind === 'video' ? (row.media.poster || null) : row.media.src) : null
+  el.innerHTML = `${media ? `<div class="md-card-media">${src
+    ? `<img class="md-media" src="${esc(src)}" alt="" onerror="this.outerHTML='<div class=&quot;md-media-fallback&quot;>🖼️</div>'">`
     : `<div class="md-media-fallback">${AT_ICONS[row.kind] ?? '🖼️'}</div>`}</div>` : ''}` +
     `<h4>${title}<span class="kind">${kind}</span></h4>` +
     (row.kind === 'quote'
@@ -244,6 +246,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
+  React.useEffect(() => () => hidePreviewCard(), [])   // 面板卸载收浮卡（终审 M1：悬浮中切视图不滞留 body）
 
   const detect = () => {
     const ta = input.current
@@ -415,19 +418,19 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
             if (onAtKey(event)) return
             if (event.key === 'Backspace') {
               // T06 删除节奏：光标紧贴完整 token（@标题␣ 单空格收尾）时整块删；双空格状态第一下走原生（删保护空格）。
-              // 标题可含空格（「的 5 个」），token 边界 = 最近一个 @（不跨更早的 @）到收尾空格
+              // 标题可含空格（「的 5 个」）；整块删必须命中已登记 mention（终审 I1：手打的「@xxx 和 」这类裸 @ 段严禁被整段清掉）
               const ta = event.currentTarget
               if (ta.selectionStart === ta.selectionEnd && !event.altKey && !event.ctrlKey) {
                 const before = ta.value.slice(0, ta.selectionStart)
                 const atPos = before.lastIndexOf('@')
                 const seg = atPos >= 0 ? before.slice(atPos) : ''
-                if (seg.length >= 3 && seg.endsWith(' ') && !seg.endsWith('  ') && /^@\S/.test(seg)) {
-                  // 单空格收尾 = 已成型 token（第一下保护空格已被原生删掉）
+                const title = seg.length >= 3 ? seg.slice(1, -1) : ''
+                if (seg.endsWith(' ') && !seg.endsWith('  ') && /^@\S/.test(seg) && title && mentions.some(x => x.title === title)) {
                   event.preventDefault()
                   const start = ta.selectionStart - seg.length
                   ta.value = ta.value.slice(0, start) + ta.value.slice(ta.selectionEnd)
                   ta.setSelectionRange(start, start)
-                  removeMention(seg.slice(1, -1))   // 去掉 @ 与收尾空格 = 标题
+                  removeMention(title)
                   setText(ta.value)
                   renderMirror()
                 }
