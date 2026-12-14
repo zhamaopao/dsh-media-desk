@@ -1281,3 +1281,65 @@ test('U14 mergedMaterial 对旧形态容错', () => {
   assert.equal(mergedMaterial({}), null)
   assert.equal(mergedMaterial(null), null)
 })
+
+// ===== T05 文章特化：op 层 =====
+test('update_production 指定主图 coverSrc，空串清除', () => {
+  const state = seed()
+  const it = state.items[0]
+  it.production = { status: 'done', title: 'T', article: '', cover: { src: 'media-desk/files/a.jpg', status: 'done' }, shots: [] }
+  applyOps(state, [{ op: 'update_production', id: it.id, coverSrc: 'media-desk/files/b.jpg' }])
+  assert.equal(it.production.coverSrc, 'media-desk/files/b.jpg')
+  applyOps(state, [{ op: 'update_production', id: it.id, coverSrc: '' }])
+  assert.equal(it.production.coverSrc, undefined)
+})
+test('update_production shotSrc 替换分镜图并备份 originalSrc，连续替换不丢原图，空串还原', () => {
+  const state = seed()
+  const it = state.items[0]
+  it.production = { status: 'done', title: 'T', article: '', shots: [{ no: 1, visual: '', voice: '', status: 'done', src: 'media-desk/files/s1.jpg' }] }
+  applyOps(state, [{ op: 'update_production', id: it.id, shotSrc: { index: 0, src: 'media-desk/files/x.jpg' } }])
+  assert.equal(it.production.shots[0].src, 'media-desk/files/x.jpg')
+  assert.equal(it.production.shots[0].originalSrc, 'media-desk/files/s1.jpg')
+  applyOps(state, [{ op: 'update_production', id: it.id, shotSrc: { index: 0, src: 'media-desk/files/y.jpg' } }])
+  assert.equal(it.production.shots[0].originalSrc, 'media-desk/files/s1.jpg') // 仍是最初原图
+  applyOps(state, [{ op: 'update_production', id: it.id, shotSrc: { index: 0, src: '' } }])
+  assert.equal(it.production.shots[0].src, 'media-desk/files/s1.jpg')
+  assert.equal(it.production.shots[0].originalSrc, undefined)
+})
+test('update_production shotSrc 越界报错、shotText 编辑 visual/voice', () => {
+  const state = seed()
+  const it = state.items[0]
+  it.production = { status: 'done', title: 'T', article: '', shots: [{ no: 1, visual: 'a', voice: 'b', status: 'done' }] }
+  assert.match(applyOps(state, [{ op: 'update_production', id: it.id, shotSrc: { index: 5, src: 'x' } }]).errors.join(), /找不到/)
+  applyOps(state, [{ op: 'update_production', id: it.id, shotText: { index: 0, visual: '画面1', voice: '文案1' } }])
+  assert.equal(it.production.shots[0].visual, '画面1')
+  assert.equal(it.production.shots[0].voice, '文案1')
+})
+test('delete_shot 删格序号前移可撤销，add_shot 末尾追加', () => {
+  const state = seed()
+  const it = state.items[0]
+  it.production = { status: 'done', title: 'T', article: '', shots: [
+    { no: 1, visual: 'v1', voice: 'w1', status: 'done', src: 'a' },
+    { no: 2, visual: 'v2', voice: 'w2', status: 'done', src: 'b', originalSrc: 'b0' },
+    { no: 3, visual: 'v3', voice: 'w3', status: 'done', src: 'c' },
+  ] }
+  applyOps(state, [{ op: 'delete_shot', id: it.id, index: 0 }])
+  assert.equal(it.production.shots.length, 2)
+  assert.deepEqual(it.production.shots.map(s => s.no), [1, 2])
+  assert.equal(it.production.shots[0].originalSrc, 'b0') // 原第二格连同 originalSrc 前移
+  applyOps(state, [{ op: 'add_shot', id: it.id }])
+  assert.equal(it.production.shots.length, 3)
+  assert.equal(it.production.shots[2].no, 3)
+  assert.equal(it.production.shots[2].status, 'idle')
+  assert.equal(it.production.shots[2].src, undefined)
+  assert.match(applyOps(state, [{ op: 'delete_shot', id: it.id, index: 9 }]).errors.join(), /找不到/)
+})
+
+test('T05 边界：add_shot 无成稿报错、shotText 越界进 errors', () => {
+  const state = seed()
+  const it = state.items[0]
+  const r0 = applyOps(state, [{ op: 'add_shot', id: it.id }])
+  assert.match(r0.errors.join(), /还没有成稿/)
+  it.production = { status: 'done', title: 'T', article: '', shots: [{ no: 1, visual: '', voice: '', status: 'done' }] }
+  const r = applyOps(state, [{ op: 'update_production', id: it.id, shotText: { index: 9, visual: 'x' } }])
+  assert.match(r.errors.join(), /找不到/)
+})

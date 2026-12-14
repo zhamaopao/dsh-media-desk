@@ -229,7 +229,49 @@ const handlers = {
     if (typeof op.title === 'string') item.production.title = op.title.slice(0, 200)
     if (typeof op.coverText === 'string') item.production.coverText = op.coverText.slice(0, 40)
     if (typeof op.article === 'string') item.production.article = op.article.slice(0, 200000)
+    // T05 改动2：主图指定；空串=清除指定（回流水线封面）
+    if (typeof op.coverSrc === 'string') item.production.coverSrc = op.coverSrc || undefined
+    // T05 改动4：替换第 index 张发布图片；原图备份 originalSrc（只备份一次，连续替换不丢最初原图）
+    if (op.shotSrc && typeof op.shotSrc.index === 'number' && typeof op.shotSrc.src === 'string') {
+      const shot = item.production.shots?.[op.shotSrc.index]
+      if (!shot) throw new Error(tr('找不到这张图'))
+      if (shot.src && shot.originalSrc === undefined) shot.originalSrc = shot.src
+      if (op.shotSrc.src) shot.src = op.shotSrc.src
+      else { shot.src = shot.originalSrc; delete shot.originalSrc } // 空串=还原
+    }
+    // T05 改动5：编辑第 index 张的文案；两字段独立，传哪个改哪个
+    if (op.shotText && typeof op.shotText.index === 'number') {
+      const shot = item.production.shots?.[op.shotText.index]
+      if (!shot) throw new Error(tr('找不到这张图'))
+      if (typeof op.shotText.visual === 'string') shot.visual = op.shotText.visual.slice(0, 2000)
+      if (typeof op.shotText.voice === 'string') shot.voice = op.shotText.voice.slice(0, 2000)
+      // T05 用户追加：景别/标题列与秒数也可编辑（文章态标题=shot 语义重映射；分镜态秒数随编辑更新）
+      if (typeof op.shotText.shot === 'string') shot.shot = op.shotText.shot.slice(0, 12)
+      if (op.shotText.seconds !== undefined) {
+        const n = Math.round(Number(op.shotText.seconds))
+        if (Number.isFinite(n)) shot.seconds = Math.max(1, Math.min(60, n))   // 与 normalizePlan 同界
+      }
+    }
     return { text: tr('修改《{title}》', { title: short(item.production.title) }), target: item.id, kind: 'item' }
+  },
+  // T05 改动4：删除整个分镜，后面的序号前移
+  delete_shot(state, op) {
+    const item = findById(state.items, op.id)
+    const shots = item?.production?.shots
+    if (!Array.isArray(shots)) throw new Error(tr('这条灵感还没有成稿'))
+    if (!Number.isInteger(op.index) || op.index < 0 || op.index >= shots.length) throw new Error(tr('找不到这张图'))
+    const [removed] = shots.splice(op.index, 1)
+    shots.forEach((s, i) => { s.no = i + 1 }) // 序号前移
+    return { text: tr('删除分镜 {n}', { n: removed.no ?? op.index + 1 }), target: item.id, kind: 'item' }
+  },
+  // T05 改动6：末尾追加一张空发布图
+  add_shot(state, op) {
+    const item = findById(state.items, op.id)
+    const production = item?.production
+    if (!production) throw new Error(tr('这条灵感还没有成稿'))
+    const shots = production.shots ?? (production.shots = [])
+    shots.push({ no: shots.length + 1, shot: '', visual: '', voice: '', seconds: 0, prompt: '', status: 'idle' })
+    return { text: tr('已添加分镜 {n}', { n: shots.length }), target: item.id, kind: 'item' }
   },
   add_person(state, op, now) {
     const person = { id: newId('p'), name: '', role: tr('目标读者'), note: '', traits: [], tone: Math.floor(Math.random() * 6), createdAt: now, ...pick(PERSON_FIELDS, op) }

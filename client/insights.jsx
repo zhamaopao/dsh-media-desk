@@ -221,7 +221,7 @@ export function InsightsView() {
             <h2>{hasViews ? t('每日播放') : t('每日互动')}</h2>
             {data.imported ? <TrendNote skipped={data.skipped} /> : null}
             <span className="md-grow" />
-            <Segmented label={t('显示方式')} value={show} onChange={setShow} options={[{ value: 'chart', label: t('图') }, { value: 'table', label: t('表') }]} />
+            <Segmented label={t('显示方式')} value={show} onChange={setShow} options={[{ value: 'chart', label: t('图表') }, { value: 'table', label: t('表') }]} />
           </header>
           {show === 'chart' ? <div className="md-i-chart"><TrendChart daily={data.daily} field={hasViews ? 'views' : 'engaged'} /></div> : (
             <div className="md-i-table">

@@ -3,7 +3,7 @@ import React from 'react'
 import { ChatPanel } from './chat.jsx'
 import { downloadCover } from './cover.js'
 import { Media } from './card.jsx'
-import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveLayout, saveProduced, setDesk, toast, useDesk, watchProduction } from './desk.js'
+import { cancelProduce, closeItem, dispatchOps, regenAsset, report, revealSaved, runProduce, saveLayout, saveProduced, setDesk, toast, undo, uploadFile, useDesk, watchProduction } from './desk.js'
 import { plural, t } from './i18n.js'
 import { Dialog, Icon, IconButton } from './ui.jsx'
 
@@ -189,14 +189,22 @@ function IdeaCard({ item, live, settings }) {
 }
 
 /** 视频封面：画面叠大字。没有画面时是一张渐变的纯文字封面。 */
-function Poster({ production, item, onOpen, onRetry }) {
-  const src = production?.cover?.src ?? (!production ? item.media?.poster ?? (item.media?.src && item.kind !== 'video' ? item.media.src : null) : null)
-  const text = production?.stage === 'brief' ? '' : production?.coverText || production?.title || ''
+function Poster({ production, item, onOpen, onRetry, onPickImage }) {
+  // T05 改动2：显式指定的主图（coverSrc）优先于流水线封面；指定主图不叠大字（拍板 D）
+  const picked = production?.coverSrc
+  const src = picked ?? production?.cover?.src ?? (!production ? item.media?.poster ?? (item.media?.src && item.kind !== 'video' ? item.media.src : null) : null)
+  const text = picked ? '' : production?.stage === 'brief' ? '' : production?.coverText || production?.title || ''
   const status = production?.cover?.status ?? 'idle'
   return (
-    <div className={`md-poster ${src ? '' : 'is-type'}`} data-status={status} onClick={production?.cover?.src ? onOpen : undefined} role={production?.cover?.src ? 'button' : undefined}>
-      {src ? <img key={src} src={src} alt={t('视频封面')} draggable={false} /> : null}
+    <div className={`md-poster ${src ? '' : 'is-type'}`} data-status={status} onClick={src ? onOpen : undefined} role={src ? 'button' : undefined}>
+      {src ? <img key={src} src={src} alt={picked ? t('主图') : t('视频封面')} draggable={false} /> : null}
       {text ? <b>{text}</b> : null}
+      {onPickImage ? (
+        // T05 改动2：文章态悬浮浮现选图钮（拍板：与发布图片统一悬浮式交互）
+        <span className="md-img-hover-tools">
+          <button type="button" className="md-img-tool" title={t('选图')} aria-label={t('选图')} onClick={(event) => { event.stopPropagation(); onPickImage() }}><Icon name="image" size={13} /></button>
+        </span>
+      ) : null}
       {onRetry && ['failed', 'skipped'].includes(status) ? <button type="button" className="md-plate-failed" title={production?.cover?.error} onClick={(event) => { event.stopPropagation(); onRetry() }}><Icon name="refresh" size={12} />{status === 'failed' ? t('封面没画成，重画') : t('画封面')}</button> : null}
     </div>
   )
@@ -320,6 +328,7 @@ function XhsPreviewDialog({ item, onClose }) {
 /** 主视觉：渐变底、大标题、数字，右边是视频封面和配图的拼贴。 */
 function HeroTile({ item, live, onView, onDeleteAsk, style, heroRef, onPreview }) {
   const settings = useDesk(s => s.settings)
+  const canUndo = useDesk(s => s.canUndo)
   const production = item.production
   const running = production?.status === 'running'
   // 预览钮跟随当前体裁选择（draftFormat，用户拍板 2026-12-11：切到脚本预览钮立即消失，不用成稿快照的 production.format）
@@ -331,6 +340,9 @@ function HeroTile({ item, live, onView, onDeleteAsk, style, heroRef, onPreview }
   const seconds = shots.reduce((sum, shot) => sum + (shot.seconds ?? 0), 0)
   const images = production?.images ?? []
   const done = production?.status === 'done'
+  const isArticle = chosenFormat === 'article'
+  // T05 改动1：文章态统计 = 字 + 发布图片数（shots 挂图数，与发布图片卡一致，拍板 2026-12-11）
+  const shotPics = shots.filter(s => s?.src).length
   const pictures = [production?.cover, ...images].filter(a => a?.src).length
   const showFigures = (settings?.imageReady && production?.withImages !== false) || images.some(a => a?.src)
   const [saving, setSaving] = React.useState(false)
@@ -368,9 +380,16 @@ function HeroTile({ item, live, onView, onDeleteAsk, style, heroRef, onPreview }
         )}
         <div className="md-hero-stats">
           {words ? <Stat icon="pen" value={words} unit={t('字', { s: plural(words, '', 's') })} /> : null}
-          {shots.length ? <Stat icon="film" value={shots.length} unit={t('镜', { s: plural(shots.length, '', 's') })} /> : null}
-          {seconds ? <Stat icon="clock" value={seconds} unit={t('秒')} /> : null}
-          {pictures ? <Stat icon="image" value={pictures} unit={t('张图', { s: plural(pictures, '', 's') })} /> : null}
+          {isArticle ? (
+            // T05 改动1：文章态只留 字 + 发布图片数
+            shotPics ? <Stat icon="image" value={shotPics} unit={t('图', { s: plural(shotPics, '', 's') })} /> : null
+          ) : (
+            <React.Fragment>
+              {shots.length ? <Stat icon="film" value={shots.length} unit={t('镜', { s: plural(shots.length, '', 's') })} /> : null}
+              {seconds ? <Stat icon="clock" value={seconds} unit={t('秒')} /> : null}
+              {pictures ? <Stat icon="image" value={pictures} unit={t('张图', { s: plural(pictures, '', 's') })} /> : null}
+            </React.Fragment>
+          )}
         </div>
         {done ? (
           <div className="md-hero-actions">
@@ -387,11 +406,22 @@ function HeroTile({ item, live, onView, onDeleteAsk, style, heroRef, onPreview }
           </div>
         ) : null}
       </div>
-      <div className="md-collage">
-        <div className="md-collage-main"><Poster production={production} item={item} onOpen={() => onView('cover')} onRetry={settings?.imageReady && production?.status === 'done' && production.cover ? () => regenAsset(item.id, 'cover') : undefined} /></div>
-        {showFigures ? figures.map((image, i) => <div key={i} className={`md-collage-side is-${i}`}><Plate asset={image} alt={image?.caption ?? t('配图 {n}', { n: i + 1 })} onOpen={image?.src ? () => onView(`image:${i}`) : undefined} onRetry={image && settings?.imageReady && production?.status === 'done' ? () => regenAsset(item.id, `image:${i}`) : undefined} /></div>) : null}
+      <div className={`md-collage ${isArticle ? 'is-solo' : ''}`}>
+        <div className="md-collage-main">
+          <Poster
+            production={production}
+            item={item}
+            onOpen={() => onView('cover')}
+            onRetry={settings?.imageReady && production?.status === 'done' && production.cover ? () => regenAsset(item.id, 'cover') : undefined}
+            // T05 改动2：文章态悬浮选图（指定主图 coverSrc；onOpen 在有指定图时仍可查看大图）
+            onPickImage={isArticle && done && !running ? () => setDesk({ library: { mode: 'pick-media', itemId: item.id, onPick: src => dispatchOps([{ op: 'update_production', id: item.id, coverSrc: src }], { label: t('指定主图') }) } }) : null}
+          />
+        </div>
+        {/* T05 改动2：文章态只留主图，不渲染侧图（脚本态原样） */}
+        {!isArticle && showFigures ? figures.map((image, i) => <div key={i} className={`md-collage-side is-${i}`}><Plate asset={image} alt={image?.caption ?? t('配图 {n}', { n: i + 1 })} onOpen={image?.src ? () => onView(`image:${i}`) : undefined} onRetry={image && settings?.imageReady && production?.status === 'done' ? () => regenAsset(item.id, `image:${i}`) : undefined} /></div>) : null}
       </div>
       <div className="md-hero-corner">
+        {canUndo ? <IconButton icon="undo" label={t('撤销上一步')} onClick={undo} /> : null}
         {production?.savedAt ? <IconButton icon="folder" label={t('打开保存的文件夹')} onClick={() => revealSaved(item.id)} /> : null}
         {done ? <IconButton icon="refresh" label={t('重新成稿')} onClick={again} /> : null}
         {done && chosenFormat === 'article' ? <IconButton icon="eye" label={t('预览')} onClick={onPreview} /> : null}
@@ -556,10 +586,19 @@ function ShotsTile({ item, live, count, open, onToggle, onView }) {
   const imageReady = useDesk(s => s.settings?.imageReady)
   // 体裁跟当前选择：文章语境下分镜卡展示为「发布图片」（用户要求 2026-12-11）
   const isArticle = useDesk(s => s.state.draftFormat) === 'article'
-  const shots = item.production?.shots ?? []
+  const production = item.production
+  const running = production?.status === 'running'
+  const shots = production?.shots ?? []
   const visuals = live?.visuals ?? []
   // 策划案还在写的时候，分镜说明已经一格一格出现了
-  const cells = shots.length ? shots : Array.from({ length: count }, (_, i) => ({ no: i + 1, visual: visuals[i] ? unescapeJson(visuals[i]) : '', status: item.production?.status === 'running' ? 'pending' : 'idle' }))
+  const cells = shots.length ? shots : Array.from({ length: count }, (_, i) => ({ no: i + 1, visual: visuals[i] ? unescapeJson(visuals[i]) : '', status: production?.status === 'running' ? 'pending' : 'idle' }))
+  // T05 改动5：编辑态 + 改动6：新增后自动进编辑（拍板 A）；改动4：删除确认（拍板 B）
+  const [editing, setEditing] = React.useState(false)
+  const [editIndex, setEditIndex] = React.useState(null) // 新增追加后聚焦格
+  const [delAsk, setDelAsk] = React.useState(null) // { index, no }
+  // T05 用户追加（2026-12-14）：编辑放开到两种体裁——文章态（标题+发布图文案）与脚本态（标题+画面说明+时长）字段不同，入口同在
+  const canEdit = production?.status === 'done' && !running
+  const pickImage = (index) => setDesk({ library: { mode: 'pick-media', itemId: item.id, onPick: src => dispatchOps([{ op: 'update_production', id: item.id, shotSrc: { index, src } }], { label: t('替换发布图片') }) } })
   const copy = async () => {
     const table = shots.map((s, i) => t('{no}. {shot}｜{sec} 秒\n画面：{visual}\n口播：{voice}', { no: i + 1, shot: t(s.shot), sec: s.seconds, visual: s.visual, voice: s.voice })).join('\n\n')
     await navigator.clipboard.writeText(table)
@@ -572,6 +611,17 @@ function ShotsTile({ item, live, count, open, onToggle, onView }) {
         <h2>{t(isArticle ? '发布图片' : '分镜头脚本')}</h2>
         {total && !isArticle ? <span className="md-tile-meta">{t('约 {n} 秒', { n: total })}</span> : null}
         <span className="md-grow" />
+        {canEdit ? (
+          <>
+            {/* 问题5：与文章卡钮序一致（编辑/复制/放大），新增 + 钮放最左 */}
+            <IconButton icon="plus" label={t('新增图片')} disabled={running} onClick={async () => {
+              await dispatchOps([{ op: 'add_shot', id: item.id }], { label: t('新增图片') })
+              setEditing(true)
+              setEditIndex(shots.length) // 追加后的新格 index（add_shot 已入列）
+            }} />
+            <IconButton icon={editing ? 'check' : 'edit'} label={editing ? t('完成编辑') : t('编辑图片')} onClick={() => { setEditing(on => !on); setEditIndex(null) }} />
+          </>
+        ) : null}
         {shots.length ? (
           <>
             <IconButton icon="copy" label={t('复制分镜脚本')} onClick={copy} />
@@ -584,23 +634,61 @@ function ShotsTile({ item, live, count, open, onToggle, onView }) {
       <div className="md-shots">
         <div className="md-shots-flow">
           {cells.map((shot, index) => (
-            <figure key={index} className="md-shot">
-              <Plate asset={shot} paper alt={shot.visual} mark={String(shot.no ?? index + 1).padStart(2, '0')} onOpen={shot.src ? () => onView(`shot:${index}`) : undefined} onRetry={imageReady && item.production?.status === 'done' && shot.prompt !== undefined ? () => regenAsset(item.id, `shot:${index}`) : undefined} />
+            <figure key={index} className={`md-shot ${editing && canEdit ? 'md-shot-editing' : ''}`}>
+              <div className="md-plate-wrap" style={{ position: 'relative' }}>
+                <Plate asset={shot} paper alt={shot.visual} mark={String(shot.no ?? index + 1).padStart(2, '0')} onOpen={shot.src ? () => onView(`shot:${index}`) : undefined} onRetry={imageReady && production?.status === 'done' && shot.prompt !== undefined ? () => regenAsset(item.id, `shot:${index}`) : undefined} />
+                {canEdit ? (
+                  <span className="md-img-hover-tools">
+                    <button type="button" className="md-img-tool" title={t('选图')} aria-label={t('选图')} onClick={() => pickImage(index)}><Icon name="image" size={13} /></button>
+                    <button type="button" className="md-img-tool" title={t('删除分镜')} aria-label={t('删除分镜')} onClick={() => setDelAsk({ index, no: shot.no ?? index + 1, title: shot.shot || shot.voice || shot.visual || '' })}><Icon name="close" size={13} /></button>
+                  </span>
+                ) : null}
+              </div>
               <figcaption>
-                <span className="md-shot-meta"><b>{String(shot.no ?? index + 1).padStart(2, '0')}</b>{shot.shot ? ` ${t(shot.shot)} · ${t('{n} 秒', { n: shot.seconds })}` : ''}</span>
-                <p>{shot.voice || shot.visual}</p>
+                {/* T05 用户追加：文章态隐藏「· N 秒」（发布图无时长概念），景别列显示不过 t()（编辑后是自由文本） */}
+                <span className="md-shot-meta"><b>{String(shot.no ?? index + 1).padStart(2, '0')}</b>{shot.shot ? ` ${isArticle ? shot.shot : t(shot.shot)}${isArticle ? '' : ` · ${t('{n} 秒', { n: shot.seconds })}`}` : ''}</span>
+                {editing && canEdit ? (
+                  // T05 改动5 + 拍板 A（2026-12-14）：voice 是唯一用户文案（两态都编辑），visual 是纯画图参数（两态隐藏不可编辑）
+                  <div className="md-shot-field">
+                    <label>{t('标题')}<input type="text" defaultValue={shot.shot ?? ''} onBlur={e => { if (e.target.value !== (shot.shot ?? '')) dispatchOps([{ op: 'update_production', id: item.id, shotText: { index, shot: e.target.value } }], { label: t('修改分镜文案'), silent: true }) }} /></label>
+                    <label>{isArticle ? t('发布图文案') : t('口播')}<textarea defaultValue={shot.voice ?? ''} autoFocus={editIndex === index} onBlur={e => { if (e.target.value !== (shot.voice ?? '')) dispatchOps([{ op: 'update_production', id: item.id, shotText: { index, voice: e.target.value } }], { label: t('修改分镜文案'), silent: true }) }} /></label>
+                    {!isArticle ? (
+                      <label>{t('时长（秒）')}<input type="number" min="1" max="60" defaultValue={shot.seconds ?? 5} onBlur={e => { const n = Math.round(Number(e.target.value)); if (Number.isFinite(n) && n !== (shot.seconds ?? 5)) dispatchOps([{ op: 'update_production', id: item.id, shotText: { index, seconds: n } }], { label: t('修改分镜文案'), silent: true }) }} /></label>
+                    ) : null}
+                  </div>
+                ) : (
+                  // 显示模式（拍板 A 修订）：纯 voice——visual 是画面描述，不当文案显示（空口播显占位破折号）
+                  <p>{shot.voice || '——'}</p>
+                )}
               </figcaption>
             </figure>
           ))}
         </div>
       </div>
+      {delAsk ? (
+        // T05 改动4：删除分镜确认（拍板 B 要确认）——正文显示要删的分镜信息，用户看清删的是什么
+        <Dialog title={t('删除这个分镜？')} onClose={() => setDelAsk(null)} width={400}>
+          <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>{t('删除分镜 {no}「{title}」及其图片与文案？', { no: String(delAsk.no).padStart(2, '0'), title: (delAsk.title || '').slice(0, 16) || '未命名' })}</p>
+          <div className="md-form-foot" style={{ marginTop: 0 }}>
+            <span style={{ flex: 1 }} />
+            <button type="button" className="md-btn" onClick={() => setDelAsk(null)}>{t('取消')}</button>
+            <button type="button" className="md-btn is-danger" onClick={() => {
+              dispatchOps([{ op: 'delete_shot', id: item.id, index: delAsk.index }], { label: t('删除分镜 {n}', { n: delAsk.no }) })
+              setDelAsk(null)
+              setEditIndex(null) // 审查 M6：删除前序格会使聚焦格错位，删除后一律清焦点
+            }}>{t('删除')}</button>
+          </div>
+        </Dialog>
+      ) : null}
     </>
   )
 }
 
 function assetList(production) {
   return [
-    ...(production?.cover?.src || production?.cover ? [{ target: 'cover', asset: production.cover, label: t('视频封面') }] : []),
+    // T05：指定主图（coverSrc）时 cover 目标读它——Viewer 显示的必须是当前主图（审查 C1）
+    ...(production?.coverSrc || production?.cover?.src || production?.cover
+      ? [{ target: 'cover', asset: { ...(production.cover ?? { status: 'done' }), src: production.coverSrc ?? production.cover?.src }, label: t('视频封面') }] : []),
     ...(production?.images ?? []).map((asset, i) => ({ target: `image:${i}`, asset, label: t('配图 {n}', { n: i + 1 }), note: asset.caption })),
     ...(production?.shots ?? []).map((asset, i) => ({ target: `shot:${i}`, asset, label: t('第 {n} 镜', { n: i + 1 }), note: [asset.visual, asset.voice].filter(Boolean).join(' · '), paper: true })),
   ]
@@ -857,158 +945,199 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
 const isSnapshotValid = m => m && typeof m.id === 'string' && typeof m.title === 'string' && typeof m.body === 'string' && typeof m.mergedAt === 'string'
 const validSnapshots = item => (Array.isArray(item?.merges) ? item.merges.filter(isSnapshotValid) : [])
 
-/** 素材库弹窗：主灵感已合并的灵感快照，可逐张拆出回画布。 */
+/** 素材库卡片墙（T05 从 MaterialLibrary 抽出的纯渲染层）：props 进数据、回调出点击，自己不管数据从哪来。
+ *  MaterialLibrary（快照模式）与 MediaPickerDialog（选图模式）共用；viewable=false 时点击只有一个语义（不弹全屏）。 */
+function LibraryWall({ cards, onCardClick, showTools = false, onRemove = null, removeDisabled = false, viewable = true, footExtra }) {
+  const [hoverId, setHoverId] = React.useState(null)
+  const [viewSnap, setViewSnap] = React.useState(null)
+  const host = (url) => {
+    try { return new URL(url).hostname.replace(/^www\./, '') } catch { return null }
+  }
+  return (
+    <div className="md-lib md-lib-wide">
+      <div className="md-lib-scroll">
+      <div className="md-wall md-lib-wall">
+        {cards.map((m) => {
+          const isOpen = m.isOpen
+          const src = m.media?.src
+          const previewable = m.kind === 'image' || m.kind === 'video'
+          // T01 定稿：主灵感卡无垃圾桶、无并入时间（标识只在 footer「主灵感」小字一处）
+          const toolsOn = showTools && onRemove && !m.isMain
+          return (
+            <div key={m.id} className="md-wall-cell">
+            <article
+              className={`md-card kind-${m.kind ?? 'note'} md-lib-card ${m.isMain ? 'is-main' : ''} ${isOpen ? 'is-open' : ''}`}
+              onPointerEnter={() => setHoverId(m.id)}
+              onPointerLeave={() => setHoverId(null)}
+              onClick={() => onCardClick(m)}
+            >
+              {toolsOn ? (
+                <div className="md-lib-top">
+                  <span className="md-lib-out-icon" title={removeDisabled ? undefined : t('拆出')} aria-label={t('拆出')}>
+                    <IconButton icon="trash" label={t('拆出')} disabled={removeDisabled} onClick={(event) => {
+                      event.stopPropagation()
+                      // 释放=仅拆回画布（unmerge）；删除=彻底丢弃（unmerge+delete_item）——Dialog 自渲染两按钮，无取消钮，× 即取消（T01 用户追加，2026-12-09）
+                      onRemove(m)
+                    }} />
+                  </span>
+                </div>
+              ) : null}
+              {previewable && src && viewable ? (
+                // 媒体区复用灵感墙的 Media 组件（视频悬浮播放/断链兜底/宽高比内置）——快照字段与 item.media 同形
+                // 选图模式（viewable=false）媒体区不挂点击——整卡点击=选中，点哪都一样（用户拍板 2026-12-14）
+                <div className="md-card-media">
+                  <Media item={m} autoPlay={hoverId === m.id} />
+                  {m.kind === 'video' ? <span className="md-card-play"><Icon name="play" size={12} fill /></span> : null}
+                </div>
+              ) : previewable && src ? (
+                <div className="md-card-media">
+                  <Media item={m} autoPlay={hoverId === m.id} />
+                  {m.kind === 'video' ? <span className="md-card-play"><Icon name="play" size={12} fill /></span> : null}
+                </div>
+              ) : null}
+              {m.kind === 'quote' ? (
+                // 金句卡：与灵感墙同款衬线大字（md-card-quote），收起时限高滚动，展开全文
+                <div className={`md-card-quote md-lib-quote ${isOpen ? 'is-full' : ''}`}>{m.title}</div>
+              ) : m.kind === 'note' ? (
+                <div className="md-card-note">
+                  <h3>{m.title}</h3>
+                  {m.body ? <p className={isOpen ? 'is-full' : ''}>{m.body}</p> : null}
+                </div>
+              ) : (
+                <div className="md-card-caption"><h3>{m.title}</h3></div>
+              )}
+              <footer className="md-card-foot">
+                <span className="md-dot status-idea" />
+                <span className="md-card-source">{m.kind === 'web' && m.url ? host(m.url) : m.source || t(KIND_LABEL[m.kind] ?? '笔记')}</span>
+                <span className="md-lib-when">{footExtra ? footExtra(m) : m.mergedAt ? `${fmtDate(m.mergedAt)}${t('并入')}` : null}</span>
+              </footer>
+            </article>
+            </div>
+          )
+        })}
+      </div>
+      </div>
+      {viewSnap && viewable ? (
+        // 素材库全屏查看：单张图片。复用 .md-viewer 现有样式（快照无 production，只取其 image 层与文本层）
+        <div className="md-viewer md-lib-viewer" onClick={() => setViewSnap(null)}>
+          <div className="md-viewer-card" onClick={e => e.stopPropagation()}>
+            <span className="md-lib-viewer-close"><IconButton icon="close" label={t('关闭')} onClick={() => setViewSnap(null)} /></span>
+            <div className="md-viewer-image">
+              {viewSnap.kind === 'video'
+                ? <video className="md-media" src={viewSnap.media?.src} controls autoPlay playsInline style={{ maxWidth: '100%', maxHeight: '100%' }} />
+                : <img src={viewSnap.media?.src} alt={viewSnap.title} referrerPolicy="no-referrer" />}
+            </div>
+            <footer>
+              <div className="md-viewer-text"><b>{viewSnap.title}</b>{viewSnap.mergedAt ? <span>{fmtDate(viewSnap.mergedAt)}{t('并入')}</span> : null}</div>
+            </footer>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+// 展开态由消费方管理：LibraryWall 不知道 expanded 语义，卡片的 is-open 由调用方在 onCardClick 里决定。
+/** 素材库弹窗（快照模式）：主灵感已合并的灵感快照，可逐张拆出回画布。T05 起渲染委托 LibraryWall。 */
 function MaterialLibrary() {
   const library = useDesk(s => s.library)
   const running = useDesk(s => s.state?.items.find(i => i.id === s.library?.itemId)?.production?.status === 'running')
   const item = useDesk(s => s.state?.items.find(i => i.id === s.library?.itemId))
   const snapshots = React.useMemo(() => validSnapshots(item).slice().sort((a, b) => String(a.mergedAt).localeCompare(String(b.mergedAt))), [item])
   const [expanded, setExpanded] = React.useState(null)
-  const [hoverId, setHoverId] = React.useState(null)
-  const [viewSnap, setViewSnap] = React.useState(null)
   const [removeAsk, setRemoveAsk] = React.useState(null)
+  // 快照模式才生效（T05 审查修复：pick-media 模式下 snapshots 为空会把选图弹窗误关）
+  const isSnapshotMode = !library || library.mode !== 'pick-media'
   // 条目被删/撤销掉时自动关闭；换条目时收起预览
   React.useEffect(() => { if (library && !item) setDesk({ library: null }) }, [library, item])
   React.useEffect(() => setExpanded(null), [library?.itemId])
   // 拆空了就没有可看的内容，自动收掉
-  React.useEffect(() => { if (library && item && snapshots.length === 0) setDesk({ library: null }) }, [library, item, snapshots.length])
-  if (!library || !item) return null
-  // 关闭分层：预览开着先收预览，再收移除确认，然后收展开，最后关弹窗。Esc/遮罩/✕ 都汇到 Dialog 的 onClose，一处管齐。
+  React.useEffect(() => { if (library && item && isSnapshotMode && snapshots.length === 0) setDesk({ library: null }) }, [library, item, isSnapshotMode, snapshots.length])
+  if (!library || !item || !isSnapshotMode) return null
+  // 关闭分层：移除确认开着先收确认，再收展开，最后关弹窗。Esc/遮罩/✕ 都汇到 Dialog 的 onClose（全屏查看器在 LibraryWall 内部自管）。
   const close = () => {
-    if (viewSnap) { setViewSnap(null); return }
     if (removeAsk) { setRemoveAsk(null); return }
     if (expanded) { setExpanded(null); return }
     setDesk({ library: null })
   }
-  const host = (url) => {
-    try { return new URL(url).hostname.replace(/^www\./, '') } catch { return null }
-  }
+  // 主灵感（原素材）固定墙首；并入快照按 mergedAt 升序跟随。isOpen 走卡对象直传（LibraryWall 无状态）。
+  const cards = [{ ...item, isMain: true, isOpen: expanded === item.id }, ...snapshots.map(m => ({ ...m, isOpen: expanded === m.id }))]
   return (
-    <Dialog title={t('素材库')} onClose={close} width="min(65vw, 1400px)">
-      <div className="md-lib md-lib-wide">
-        <div className="md-wall md-lib-wall">
-          {/* 主灵感（原素材）固定墙首；并入快照按 mergedAt 升序跟随 */}
-          {(() => {
-            const self = item
-            const isOpen = expanded === self.id
-            const src = self.media?.src
-            const previewable = self.kind === 'image' || self.kind === 'video'
-            return (
-              <div className="md-wall-cell">
-              <article
-                className={`md-card kind-${self.kind ?? 'note'} md-lib-card is-main ${isOpen ? 'is-open' : ''}`}
-                onPointerEnter={() => setHoverId(self.id)}
-                onPointerLeave={() => setHoverId(null)}
-                onClick={() => setExpanded(open => (open === self.id ? null : self.id))}
-              >
-                {previewable && src ? (
-                  <div className="md-card-media" onClick={e => { e.stopPropagation(); setViewSnap(self) }}>
-                    <Media item={self} autoPlay={hoverId === self.id} />
-                    {self.kind === 'video' ? <span className="md-card-play"><Icon name="play" size={12} fill /></span> : null}
-                  </div>
-                ) : null}
-                {self.kind === 'quote' ? (
-                  <div className={`md-card-quote md-lib-quote ${isOpen ? 'is-full' : ''}`}>{self.title}</div>
-                ) : self.kind === 'note' ? (
-                  <div className="md-card-note">
-                    <h3>{self.title}</h3>
-                    {self.body ? <p className={isOpen ? 'is-full' : ''}>{self.body}</p> : null}
-                  </div>
-                ) : (
-                  <div className="md-card-caption"><h3>{self.title}</h3></div>
-                )}
-                <footer className="md-card-foot">
-                  <span className={`md-dot status-${self.status ?? 'idea'}`} />
-                  <span className="md-card-source">{self.kind === 'web' && self.url ? host(self.url) : self.source || t(KIND_LABEL[self.kind] ?? '笔记')}</span>
-                  <span className="md-lib-when">{t('主灵感')}</span>
-                </footer>
-              </article>
-              </div>
-            )
-          })()}
-          {snapshots.map((m) => {
-            const isOpen = expanded === m.id
-            const src = m.media?.src
-            const previewable = m.kind === 'image' || m.kind === 'video'
-            return (
-              <div key={m.id} className="md-wall-cell">
-              <article
-                className={`md-card kind-${m.kind ?? 'note'} md-lib-card ${isOpen ? 'is-open' : ''}`}
-                onPointerEnter={() => setHoverId(m.id)}
-                onPointerLeave={() => setHoverId(null)}
-                onClick={() => setExpanded(open => (open === m.id ? null : m.id))}
-              >
-                <div className="md-lib-top">
-                  <span className="md-lib-out-icon" title={running ? undefined : t('拆出')} aria-label={t('拆出')}>
-                    <IconButton icon="trash" label={t('拆出')} disabled={running} onClick={(event) => {
-                      event.stopPropagation()
-                      // 释放=仅拆回画布（unmerge）；删除=彻底丢弃（unmerge+delete_item）——Dialog 自渲染两按钮，无取消钮，× 即取消（T01 用户追加，2026-12-09）
-                      setRemoveAsk(m)
-                    }} />
-                  </span>
-                </div>
-                {previewable && src ? (
-                  // 媒体区直接复用灵感墙的 Media 组件（视频悬浮播放/断链兜底/宽高比内置）——快照字段与 item.media 同形
-                  <div className="md-card-media" onClick={e => { e.stopPropagation(); setViewSnap(m) }}>
-                    <Media item={m} autoPlay={hoverId === m.id} />
-                    {m.kind === 'video' ? <span className="md-card-play"><Icon name="play" size={12} fill /></span> : null}
-                  </div>
-                ) : null}
-                {m.kind === 'quote' ? (
-                  // 金句卡：与灵感墙同款衬线大字（md-card-quote），收起时限高滚动，展开全文
-                  <div className={`md-card-quote md-lib-quote ${isOpen ? 'is-full' : ''}`}>{m.title}</div>
-                ) : m.kind === 'note' ? (
-                  <div className="md-card-note">
-                    <h3>{m.title}</h3>
-                    {m.body ? <p className={isOpen ? 'is-full' : ''}>{m.body}</p> : null}
-                  </div>
-                ) : (
-                  <div className="md-card-caption"><h3>{m.title}</h3></div>
-                )}
-                <footer className="md-card-foot">
-                  <span className="md-dot status-idea" />
-                  <span className="md-card-source">{m.kind === 'web' && m.url ? host(m.url) : m.source || t(KIND_LABEL[m.kind] ?? '笔记')}</span>
-                  <span className="md-lib-when">{fmtDate(m.mergedAt)}{t('并入')}</span>
-                </footer>
-              </article>
-              </div>
-            )
-          })}
-        </div>
-        {viewSnap ? (
-          // 素材库全屏查看：单张图片。复用 .md-viewer 现有样式（快照无 production，只取其 image 层与文本层）
-          <div className="md-viewer md-lib-viewer" onClick={() => setViewSnap(null)}>
-            <div className="md-viewer-card" onClick={e => e.stopPropagation()}>
-              <span className="md-lib-viewer-close"><IconButton icon="close" label={t('关闭')} onClick={() => setViewSnap(null)} /></span>
-              <div className="md-viewer-image">
-                {viewSnap.kind === 'video'
-                  ? <video className="md-media" src={viewSnap.media?.src} controls autoPlay playsInline style={{ maxWidth: '100%', maxHeight: '100%' }} />
-                  : <img src={viewSnap.media?.src} alt={viewSnap.title} referrerPolicy="no-referrer" />}
-              </div>
-              <footer>
-                <div className="md-viewer-text"><b>{viewSnap.title}</b>{viewSnap.mergedAt ? <span>{fmtDate(viewSnap.mergedAt)}{t('并入')}</span> : null}</div>
-              </footer>
-            </div>
+    <Dialog title={t('素材库')} onClose={close} width="min(65vw, 1400px)"
+      // 问题1：上传钮放弹窗头部右上角、纯图标（与插件 IconButton UI 一致）
+      actions={
+        <label className="md-lib-upload" title={running ? undefined : t('上传后并入素材库')}>
+          <input type="file" accept="image/*,video/*" multiple hidden disabled={running} onChange={async event => {
+            const files = [...event.target.files]
+            event.target.value = ''
+            if (!files.length) return
+            for (const file of files) {
+              try {
+                const { src, kind } = await uploadFile(file)
+                const title = file.name.replace(/\.[^.]+$/, '')
+                // 用户拍板（2026-12-14）：上传结果 = 外面上传+合并，只记最终结果——add_item silent 无 toast、merge 无 undo 撤销提示
+                const result = await dispatchOps([{ op: 'add_item', kind, title, media: { src } }], { label: t('上传并入素材库'), silent: true, undoable: false })
+                const newId = result?.receipts?.[0]?.target
+                if (newId) await dispatchOps([{ op: 'merge_items', id: item.id, sources: [newId] }], { label: t('上传并入素材库'), silent: true, undoable: false })
+                toast(t('已并入素材库'))
+              } catch (err) { report(err) }
+            }
+          }} />
+          <Icon name="upload" size={15} />
+        </label>
+      }>
+      <LibraryWall
+        cards={cards}
+        onCardClick={card => setExpanded(open => (open === card.id ? null : card.id))}
+        showTools
+        onRemove={card => setRemoveAsk(card)}
+        removeDisabled={running}
+        viewable
+        footExtra={m => (m.isMain ? t('主灵感') : null)}
+      />
+      {removeAsk ? (
+        // 移除确认：Dialog 裸渲染两按钮并排（释放/删除），无「取消」钮——右上 × 与遮罩即取消；标题短句，明细进正文
+        <Dialog title={t('是否移除？')} onClose={() => setRemoveAsk(null)} width={400}>
+          <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>{t('把《{title}》从素材库移除：释放为独立灵感回到画布，还是彻底删除？', { title: removeAsk.title.slice(0, 20) })}</p>
+          <div className="md-form-foot" style={{ marginTop: 0 }}>
+            <span style={{ flex: 1 }} />
+            <button type="button" className="md-btn is-danger" onClick={() => {
+              dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: removeAsk.id }, { op: 'delete_item', id: removeAsk.id }], { label: t('删除灵感《{title}》', { title: removeAsk.title.slice(0, 10) }) })
+              setRemoveAsk(null)
+            }}>{t('删除')}</button>
+            <button type="button" className="md-btn is-primary" onClick={() => {
+              dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: removeAsk.id }], { label: t('释放灵感') })
+              setRemoveAsk(null)
+            }}>{t('释放为灵感')}</button>
           </div>
-        ) : null}
-        {removeAsk ? (
-          // 移除确认：Dialog 裸渲染两按钮并排（释放/删除），无「取消」钮——右上 × 与遮罩即取消；标题短句，明细进正文
-          <Dialog title={t('是否移除？')} onClose={() => setRemoveAsk(null)} width={400}>
-            <p className="md-muted" style={{ margin: '2px 0 14px', lineHeight: '20px' }}>{t('把《{title}》从素材库移除：释放为独立灵感回到画布，还是彻底删除？', { title: removeAsk.title.slice(0, 20) })}</p>
-            <div className="md-form-foot" style={{ marginTop: 0 }}>
-              <span style={{ flex: 1 }} />
-              <button type="button" className="md-btn is-danger" onClick={() => {
-                dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: removeAsk.id }, { op: 'delete_item', id: removeAsk.id }], { label: t('删除灵感《{title}》', { title: removeAsk.title.slice(0, 10) }) })
-                setRemoveAsk(null)
-              }}>{t('删除')}</button>
-              <button type="button" className="md-btn is-primary" onClick={() => {
-                dispatchOps([{ op: 'unmerge', id: item.id, snapshotId: removeAsk.id }], { label: t('释放灵感') })
-                setRemoveAsk(null)
-              }}>{t('释放为灵感')}</button>
-            </div>
-          </Dialog>
-        ) : null}
-      </div>
+        </Dialog>
+      ) : null}
+    </Dialog>
+  )
+}
+
+/** 选图弹窗（T05 选图模式）：**本条素材**（主灵感自身媒体 + 已合并快照）的媒体类，纯选图——无拆出/无上传/无全屏（点击只有一个语义=选中）。
+ *  问题2 修正（2026-12-14）：原实现扫全库，语义错——选图是给这条灵感选，范围应与素材库一致。
+ *  视频卡选中回传的是封面帧 poster（视频本身当不了 <img> 图源，bug-1 修复）；无 poster 的视频卡跳过。 */
+function MediaPickerDialog() {
+  const library = useDesk(s => s.library)
+  const items = useDesk(s => s.state?.items)
+  const item = useDesk(s => s.state?.items.find(i => i.id === s.library?.itemId))
+  const cards = React.useMemo(() => {
+    const pool = [item, ...validSnapshots(item)].filter(Boolean)
+    return pool
+      .filter(i => ['image', 'video'].includes(i.kind) && i.media?.src)
+      .map(i => ({ ...i, isOpen: false, pickSrc: i.kind === 'video' ? (i.media?.poster ?? null) : i.media?.src }))
+      .filter(i => i.pickSrc)
+  }, [item])
+  if (!library || library.mode !== 'pick-media' || !library.onPick) return null
+  return (
+    <Dialog title={t('选择图片')} onClose={() => setDesk({ library: null })} width="min(65vw, 1400px)">
+      {cards.length ? (
+        <LibraryWall cards={cards} onCardClick={card => { library.onPick?.(card.pickSrc); setDesk({ library: null }) }} viewable={false} />
+      ) : (
+        <p className="md-muted" style={{ padding: '24px 0', textAlign: 'center' }}>{t('本条素材还没有图片，先上传或并入几条。')}</p>
+      )}
     </Dialog>
   )
 }
@@ -1203,6 +1332,7 @@ export function Studio() {
       <Sheet key={item.id} item={item} live={live} layout={{ chatWidth, heroHeight, articleRatio }} liveLayout={liveLayout} setLiveLayout={setLiveLayout} onDragging={setDragging} commitLayout={commitLayout} onXhsPreview={() => setXhsPreview(item)} />
       {xhsPreview ? <XhsPreviewDialog item={xhsPreview} onClose={() => setXhsPreview(null)} /> : null}
       <MaterialLibrary />
+      <MediaPickerDialog />
     </div>
   )
 }

@@ -618,6 +618,7 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-poster b { position: absolute; z-index: 1; left: 5.5cqw; right: 22cqw; bottom: 5.5cqw; color: #fff; font-family: var(--serif); font-weight: 700; font-size: 8.4cqw; line-height: 1.24; text-shadow: 0 1px 10px rgb(0 0 0 / .3); animation: md-rise .6s var(--ease) both; }
 .md-poster[data-status="running"]::before, .md-poster[data-status="pending"]::before { content: ''; position: absolute; inset: 0; z-index: 2; background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / .16) 50%, transparent 70%); background-size: 220% 100%; animation: md-shimmer-bg 1.6s linear infinite; }
 .md-collage-main { aspect-ratio: 16 / 9; width: 78%; left: 0; }
+.md-collage.is-solo .md-collage-main { top: 50%; translate: 0 -50%; }
 .md-collage-side { width: 32%; }
 .md-collage-side.is-0 { left: auto; right: 0; top: 3%; bottom: auto; transform: rotate(4deg); z-index: 3; }
 .md-collage-side.is-1 { right: 5%; bottom: 0; transform: rotate(-3deg); z-index: 3; }
@@ -878,9 +879,13 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-lib-card.is-main::after { content: attr(data-main-label); position: absolute; top: 8px; right: 8px; padding: 2px 9px; border-radius: 999px; corner-shape: round; background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--primary); font-size: 11px; font-weight: 600; }
 .md-lib-sub { margin: 0 0 10px; color: var(--ink3); font-size: 12.5px; line-height: 19px; }
 .md-lib-wall { columns: 236px; column-gap: 16px; max-width: 100%; margin: 0; }
+/* 问题4 最终修法（用户 2026-12-14）：multicol 固定高容器必然横向溢出（T02 教训同款）——
+   外层 .md-lib-scroll 做滚动容器（固定高 overflow-y），内层 .md-lib-wall 恢复自然高 columns */
+.md-lib-wide .md-lib-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.md-lib-wide .md-lib-wall { max-height: none; }
 /* 横屏大弹窗（用户要求：约占视图 65%，landscape）——高度由 md-lib-wall 自身滚动承接 */
 .md-lib-wide.md-lib { display: flex; flex-direction: column; height: min(65vh, 760px); }
-.md-lib-wide .md-lib-wall { flex: 1; min-height: 0; overflow-y: auto; max-height: none; }
+.md-lib-wide .md-lib-scroll { flex: 1; min-height: 0; overflow-y: auto; max-height: none; }
 .md-lib-card { position: relative; cursor: pointer; }
 .md-lib-top { position: absolute; top: 8px; right: 8px; z-index: 2; }
 .md-lib-top .md-icon-btn { width: 26px; height: 26px; background: color-mix(in srgb, var(--card) 86%, transparent); backdrop-filter: blur(12px); box-shadow: var(--dsw-elevation-soft); }
@@ -1034,4 +1039,14 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-xhs-feedcard-likes svg { width: 8px; height: 8px; fill: none; stroke: #666; stroke-width: 1.6; }
 /* 封面 tab 顶部/底部：官方贴图（topbar 含状态栏+导航+频道栏；homebar 含 TabBar+home indicator） */
 .md-xhs-appnav { height: 88px; background: url("https://fe-static.xhscdn.com/formula-static/ugc/public/resource/image/topbar-2284.bef37132.jpg") 0 0 / 100% 88px no-repeat; flex: none; }
-.md-xhs-tabbar2 { height: 49px; background: url("https://fe-static.xhscdn.com/formula-static/ugc/public/resource/image/homebar-2284.fedb4b08.jpg") 0 0 / 100% 49px no-repeat; flex: none; }
+/* —— T05 文章特化 —— */
+.md-img-hover-tools { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; z-index: 2; }
+.md-plate-wrap:hover .md-img-hover-tools, .md-poster:hover .md-img-hover-tools { opacity: 1; }
+.md-img-tool { width: 24px; height: 24px; border-radius: 6px; background: color-mix(in srgb, var(--card) 88%, transparent); backdrop-filter: blur(4px); box-shadow: 0 0 0 .5px var(--line); display: grid; place-items: center; cursor: pointer; color: var(--ink); }
+.md-img-tool:hover { background: var(--hover); }
+.md-shot-editing .md-shot-field { display: grid; gap: 6px; margin: 4px 0 0; }
+.md-shot-editing .md-shot-field label { display: grid; gap: 3px; font-size: 11px; color: var(--ink2); }
+.md-shot-editing textarea { width: 100%; min-height: 44px; resize: vertical; padding: 6px 8px; border-radius: 8px; border: .5px solid var(--line); background: var(--card); color: var(--ink); font: inherit; }
+.md-xhs-tabbar2 { height: 49px; background: url("https://fe-static.xhscdn.com/formula-static/ugc/public/resource/image/homebar-2284.fedb4b08.jpg") 0 0 / 100% 49px no-repeat; flex: none; }.md-dialog-actions { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; margin-left: 12px; }
+.md-lib-upload { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--r-sm); color: var(--ink2); cursor: pointer; transition: background .15s, color .15s; }
+.md-lib-upload:hover { background: var(--hover); color: var(--ink); }
