@@ -1066,7 +1066,7 @@ body[data-ds-dark-theme] { --at-ref: #7aaaff; }   /* 宿主手动切暗色时跟
 .md-at-item .pin { color: var(--primary); border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent); border-radius: 5px; padding: 0 5px; }
 .md-at-item .tab-hint { flex: none; font-size: 10.5px; color: var(--ink4); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
 .md-at-empty { padding: 18px 12px; text-align: center; font-size: 12.5px; color: var(--ink3); }
-.md-at-mirror { position: absolute; pointer-events: none; font: inherit; color: transparent; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; }
+.md-at-mirror { position: absolute; pointer-events: none; font: inherit; color: transparent; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; padding: 5px 0; }   /* 与 .md-composer textarea 同 padding，镜像不补齐会垂直错位（审查 Important 1） */
 .md-at-mirror b { color: var(--at-ref); font-weight: 400; padding: 0 4px; border-radius: 4px; }
 .md-at-chip { color: var(--at-ref); background: transparent; border-radius: 4px; padding: 0 4px; }
 .md-at-chip:hover { background: color-mix(in srgb, var(--at-ref) 14%, transparent); }

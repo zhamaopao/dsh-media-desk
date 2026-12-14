@@ -62,12 +62,12 @@ function Message({ message, canUndoThis }) {
 function AtMenu({ mode, subOf, query, items, focusId, onPick, onBack, onHover, onLeavePreview }) {
   const rows = React.useMemo(() => {
     if (mode === 'sub') {
-      const snaps = validSnapshots(subOf).map(m => ({ id: m.id, title: m.title, kind: m.kind, tags: m.tags, meta: t('快照'), isSnapshot: true, hasSub: false }))
+      const snaps = validSnapshots(subOf).map(m => ({ id: m.id, title: m.title, kind: m.kind, tags: m.tags, body: m.body, media: m.media, meta: t('快照'), isSnapshot: true, hasSub: false }))
       return atFilter(snaps, query)
     }
     const list = [...items]
       .sort((a, b) => (a.id === focusId ? -1 : b.id === focusId ? 1 : Date.parse(b.createdAt) - Date.parse(a.createdAt)))
-      .map(i => ({ id: i.id, title: i.title, kind: i.kind, tags: i.tags, isCurrent: i.id === focusId, hasSub: validSnapshots(i).length > 0, isSnapshot: false }))
+      .map(i => ({ id: i.id, title: i.title, kind: i.kind, tags: i.tags, body: i.body, media: i.media, isCurrent: i.id === focusId, hasSub: validSnapshots(i).length > 0, isSnapshot: false }))
     return atFilter(list, query)
   }, [mode, subOf, query, items, focusId])
   const hlRef = React.useRef(0)
@@ -95,7 +95,9 @@ function AtMenu({ mode, subOf, query, items, focusId, onPick, onBack, onHover, o
               const list = e.currentTarget.parentElement
               list.querySelectorAll('.md-at-item').forEach((el, j) => el.classList.toggle('is-hl', j === i))
               hlRef.current = i
-              onHover(row, e.currentTarget.getBoundingClientRect())
+              // 无内容不弹卡（mock showMenuPop 的 row.preview 门槛）：正文空且无媒体的一级行只高亮
+              if (row.isSnapshot || row.body || row.media?.src || row.isCurrent) onHover(row, e.currentTarget.getBoundingClientRect())
+              else onHover(null)
             }}
             onClick={() => onPick(row)}
           >
@@ -168,6 +170,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
   const scroller = React.useRef(null)
   const input = React.useRef(null)
   const mirror = React.useRef(null)
+  const atClosedAt = React.useRef(0)   // Esc 关闭时刻：抑制 keyup detect 立即重开（审查 Important 2）
   const atOpen = Boolean(at)
 
   React.useEffect(() => {
@@ -211,6 +214,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     const ta = input.current
     if (!ta) return
     if (!itemId) { setAt(null); return }   // @ 只在成稿页会话启用（拍板 5）
+    if (atClosedAt.current && performance.now() - atClosedAt.current < 350) return   // Esc 刚关：keyup 的 detect 不重开（审查 Important 2）
     const pos = ta.selectionStart
     const m = /(^|\s)@([^\s@]*)$/.exec(ta.value.slice(0, pos))
     if (m) {
@@ -277,12 +281,26 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     }
     if (event.key === 'Escape') {
       event.preventDefault()
+      atClosedAt.current = performance.now()
       setAt(null)
       setPreview(null)
       return true
     }
     return false
   }
+  // 点击外部关闭（审查 Important 3）：菜单开着时点 composer 之外任何处收菜单与预览
+  React.useEffect(() => {
+    if (!atOpen) return
+    const close = (e) => {
+      if (input.current?.contains(e.target)) return
+      if (e.target.closest?.('.md-at-menu') || e.target.closest?.('.md-at-pop')) return
+      atClosedAt.current = performance.now()
+      setAt(null)
+      setPreview(null)
+    }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [atOpen])
   // 键盘选中：按当前高亮行 DOM 的 data-id 反查行数据（与 AtMenu 渲染序一致）
   const rowsAt = (index) => {
     const list = document.querySelector('.md-at-menu .md-at-list')
@@ -385,7 +403,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
           />
         ) : null}
       </form>
-      {preview ? <MentionPreview row={preview.row} anchorRect={preview.anchorRect} onDone={() => setPreview(null)} /> : null}
+      {preview?.row ? <MentionPreview row={preview.row} anchorRect={preview.anchorRect} onDone={() => setPreview(null)} /> : null}
     </div>
   )
 }
