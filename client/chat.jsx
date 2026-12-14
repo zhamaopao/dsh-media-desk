@@ -152,42 +152,42 @@ function AT_LABEL(kind) {
 }
 
 /**
- * @ 引用预览浮卡（T06）：body 层 portal——菜单滚动容器 overflow 会裁掉行内子元素（mock 踩坑 6）。
+ * @ 引用预览浮卡（T06）：body 层浮卡——菜单滚动容器 overflow 会裁掉行内子元素（mock 踩坑 6）。
  * 定位右弹为主、贴右缘左弹；垂直夹界（全屏防遮挡拍板）；md-card 同源视觉。
  * 消息流单引用 chip 的悬浮预览也走本组件（多引用 chip 不挂——拍板）。
+ * 宿主只 external react（无 react-dom）——浮卡是纯 DOM 元素（ChatPanel 手工管理），内容用 innerHTML。
  */
-function MentionPreview({ row, anchorRect, onDone }) {
-  const ref = React.useRef(null)
-  React.useLayoutEffect(() => {
-    const el = ref.current
-    if (!el || !anchorRect) return
-    const w = 236, gap = 10
-    const leftFit = anchorRect.right + gap + w <= window.innerWidth - 8
-    el.style.left = `${leftFit ? anchorRect.right + gap : anchorRect.left - gap - w}px`
-    el.style.top = `${Math.max(8, Math.min(anchorRect.top - 4, window.innerHeight - el.offsetHeight - 8))}px`
-  }, [anchorRect, row])
-  React.useEffect(() => {
-    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) onDone() }
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [onDone])
-  if (!row) return null
+const previewEl = { node: null }   // 模块级单例：body 直挂的浮卡元素
+
+function showPreviewCard(row, anchorRect, hide) {
+  if (!previewEl.node) {
+    previewEl.node = document.createElement('div')
+    previewEl.node.className = 'md-at-pop'
+    document.body.appendChild(previewEl.node)
+  }
+  const el = previewEl.node
   const media = row.kind === 'image' || row.kind === 'video'
-  return (
-    <div className="md-at-pop" ref={ref}>
-      {media ? (
-        <div className="md-card-media">
-          {row.media?.src
-            ? <Media item={row} />
-            : <div className="md-media-fallback">{AT_ICONS[row.kind] ?? '🖼️'}</div>}
-        </div>
-      ) : null}
-      <h4>{row.title}<span className="kind">{row.meta ?? AT_LABEL(row.kind)}</span></h4>
-      {row.kind === 'quote'
-        ? <div className="md-card-quote">{row.body || row.title}</div>
-        : <p>{row.body || (media ? (row.kind === 'video' ? t('视频') : t('图片')) : '')}</p>}
-    </div>
-  )
+  const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const title = esc(row.title)
+  const kind = esc(row.meta ?? AT_LABEL(row.kind))
+  el.innerHTML = `${media ? `<div class="md-card-media">${row.media?.src
+    ? `<img class="md-media" src="${esc(row.media.src)}" alt="">`
+    : `<div class="md-media-fallback">${AT_ICONS[row.kind] ?? '🖼️'}</div>`}</div>` : ''}` +
+    `<h4>${title}<span class="kind">${kind}</span></h4>` +
+    (row.kind === 'quote'
+      ? `<div class="md-card-quote">${esc(row.body || row.title)}</div>`
+      : `<p>${esc(row.body || '')}</p>`)
+  const w = 236, gap = 10
+  const leftFit = anchorRect.right + gap + w <= window.innerWidth - 8
+  el.style.display = 'block'
+  el.style.left = `${leftFit ? anchorRect.right + gap : anchorRect.left - gap - w}px`
+  el.style.top = `${Math.max(8, Math.min(anchorRect.top - 4, window.innerHeight - el.offsetHeight - 8))}px`
+  el.onmousedown = e => e.stopPropagation()
+  el.onmouseleave = hide
+}
+
+function hidePreviewCard() {
+  if (previewEl.node) previewEl.node.style.display = 'none'
 }
 
 /** 对话面板：首页的助手和成稿工作区共用。每条灵感有自己的对话。 */
@@ -201,7 +201,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
   // T06 @ 引用：at = { mode:'root'|'sub', subOf, query, pending:{start,end} } | null
   const [at, setAt] = React.useState(null)
   const [mentions, setMentions] = React.useState([])
-  const [preview, setPreview] = React.useState(null)   // { row, anchorRect }——菜单候选悬浮预览
+  
   const scroller = React.useRef(null)
   const input = React.useRef(null)
   const mirror = React.useRef(null)
@@ -268,7 +268,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     ta.setSelectionRange(pos, pos)
     setMentions(prev => (prev.some(x => x.id === row.id) ? prev : [...prev, { id: row.id, title: row.title }]))
     setAt(null)
-    setPreview(null)
+    hidePreviewCard()
     renderMirror()
     ta.focus()
     setText(ta.value)
@@ -318,7 +318,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
       event.preventDefault()
       atClosedAt.current = performance.now()
       setAt(null)
-      setPreview(null)
+      hidePreviewCard()
       return true
     }
     return false
@@ -331,7 +331,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
       if (e.target.closest?.('.md-at-menu') || e.target.closest?.('.md-at-pop')) return
       atClosedAt.current = performance.now()
       setAt(null)
-      setPreview(null)
+      hidePreviewCard()
     }
     document.addEventListener('mousedown', close)
     return () => document.removeEventListener('mousedown', close)
@@ -352,7 +352,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     if (!message || thinking || disabled) return
     setText('')
     setAt(null)
-    setPreview(null)
+    hidePreviewCard()
     sendChat(message, mentions)
     setMentions([])
   }
@@ -367,8 +367,8 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
       }
       return null
     },
-    show(row, anchorRect) { setPreview({ row, anchorRect }) },
-    hide() { setPreview(null) },
+    show(row, anchorRect) { showPreviewCard(row, anchorRect, hidePreviewCard) },
+    hide() { hidePreviewCard() },
   }), [items])
   const lastBot = [...chat].reverse().find(m => m.role === 'assistant')
 
@@ -447,12 +447,12 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
             focusId={itemId}
             onPick={pick}
             onBack={() => setAt({ mode: 'root', subOf: null, query: '', pending: at.pending })}
-            onHover={(row, anchorRect) => setPreview({ row, anchorRect })}
-            onLeavePreview={() => setPreview(null)}
+            onHover={(row, anchorRect) => row ? showPreviewCard(row, anchorRect, hidePreviewCard) : hidePreviewCard()}
+            onLeavePreview={() => hidePreviewCard()}
           />
         ) : null}
       </form>
-      {preview?.row ? <MentionPreview row={preview.row} anchorRect={preview.anchorRect} onDone={() => setPreview(null)} /> : null}
+      {preview?.row ? <MentionPreview row={preview.row} anchorRect={preview.anchorRect} onDone={() => hidePreviewCard()} /> : null}
     </div>
   )
 }
