@@ -285,5 +285,6 @@ export const STUDIO = {
   '快照': 'Snapshot',
   '当前灵感': 'Current idea',
   'Tab 进入灵感': 'Tab to open',
+  '进入灵感': 'Open idea',
 }
 

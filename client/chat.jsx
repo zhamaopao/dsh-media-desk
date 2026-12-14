@@ -54,9 +54,10 @@ function renderAtText(message) {
   if (!all.length) return esc
   let html = esc
   // 长 title 先替换：A 是 B 的前缀时（「夜巡」「夜巡酒保」），短先行会吃掉长 mention 的 @token（审查 Finding 1）
+  // chip 结构对齐 DSH 官方 .reference：inline 外壳 + .k 记号 + .lb 内层截断——基线天然对齐（用户实测：inline-block 基线错 6px）
   for (const title of [...new Set(all)].sort((a, b) => b.length - a.length)) {
     const safe = title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    html = html.split(`@${safe}`).join(`<span class="md-at-chip"><i>@</i>${safe}</span>`)
+    html = html.split(`@${safe}`).join(`<span class="md-at-chip"><span class="k"><i>@</i></span><span class="lb">${safe}</span></span>`)
   }
   return html
 }
@@ -156,7 +157,14 @@ function AtMenu({ mode, subOf, query, items, focusId, onPick, onBack, onHover, o
             <span className="tt">{row.title}</span>
             {row.isCurrent ? <span className="pin">{t('当前')}</span> : null}
             <span className="meta">{row.isCurrent ? t('当前灵感') : row.meta ?? AT_LABEL(row.kind)}</span>
-            {row.hasSub ? <span className="tab-hint">{t('Tab 进入灵感')}</span> : null}
+            {/* DSH 样式复刻（用户拍板 6）：可进级行右侧常驻 › 箭头；仅悬浮行显示「进入灵感 Tab」胶囊 */}
+            {row.hasSub ? (
+              <span className="md-at-sub">
+                <span className="sub-hint">{t('进入灵感')}</span>
+                <span className="sub-tab">Tab</span>
+                <span className="sub-arrow">›</span>
+              </span>
+            ) : <span className="sub-arrow-only">›</span>}
           </div>
         ))}
       </div>
@@ -344,9 +352,14 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     }
     if (event.key === 'Escape') {
       event.preventDefault()
-      atClosedAt.current = performance.now()
-      setAt(null)
-      hidePreviewCard()
+      if (at.mode === 'sub') {
+        // 二级先返回一级（用户实测：Esc 在素材库内应回上一级，不是直接关）
+        setAt({ mode: 'root', subOf: null, query: '', pending: at.pending })
+      } else {
+        atClosedAt.current = performance.now()
+        setAt(null)
+        hidePreviewCard()
+      }
       return true
     }
     return false

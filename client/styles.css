@@ -1067,12 +1067,22 @@ body[data-ds-dark-theme] { --at-ref: #7aaaff; }   /* 宿主手动切暗色时跟
 .md-at-item .meta, .md-at-item .pin { flex: none; font-size: 10.5px; color: var(--ink4); }
 .md-at-item .pin { color: var(--primary); border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent); border-radius: 5px; padding: 0 5px; }
 .md-at-item .tab-hint { flex: none; font-size: 10.5px; color: var(--ink4); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
-.md-at-item .ic:not(.is-media) { }   /* 非媒体占位 = 标题首字（用户拍板 4），由 JS 填充 */
+/* DSH 复刻（用户拍板 6）：可进级行常驻 › 箭头，悬浮时展开「进入灵感 Tab」胶囊 */
+.md-at-item .md-at-sub { flex: none; display: flex; align-items: center; gap: 4px; }
+.md-at-item .md-at-sub .sub-hint, .md-at-item .md-at-sub .sub-tab { display: none; }
+.md-at-item.is-hl .md-at-sub .sub-hint { display: inline; font-size: 10.5px; color: var(--ink2); background: var(--hover); border-radius: 5px; padding: 1px 5px; }
+.md-at-item.is-hl .md-at-sub .sub-tab { display: inline; font-size: 10.5px; color: var(--ink3); border: 1px solid var(--line-strong); border-radius: 5px; padding: 0 5px; }
+.md-at-item .md-at-sub .sub-arrow, .md-at-item .sub-arrow-only { flex: none; color: var(--ink4); font-size: 14px; line-height: 1; }
+.md-at-item.is-hl .md-at-sub .sub-arrow { color: var(--ink2); }
 .md-at-empty { padding: 18px 12px; text-align: center; font-size: 12.5px; color: var(--ink3); }
 .md-at-mirror { position: absolute; pointer-events: none; font: inherit; color: transparent; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; padding: 5px 0; }   /* 与 .md-composer textarea 同 padding，镜像不补齐会垂直错位（审查 Important 1） */
-.md-at-mirror b { color: var(--at-ref); font-weight: 400; padding: 0 4px; border-radius: 4px; }
-.md-at-chip { display: inline-block; color: var(--at-ref); background: transparent; border-radius: 4px; padding: 0 4px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: baseline; line-height: inherit; }   /* line-height 继承气泡（追加问题3：chip 蓝字默认行高偏小导致视觉上移） */
-.md-at-chip i { font-style: normal; font-weight: 500; }   /* @ 记号加粗，mock .k 同语义 */
+.md-at-mirror b { color: var(--at-ref); font-weight: 400; padding: 0; border-radius: 4px; }   /* padding 去掉：长标题折行时 4px 侧距逐行累积水平错位（用户实测重叠根因） */
+/* chip 对齐 DSH 官方 .reference：display:inline 外壳（基线与气泡文字天然对齐，用户实测 inline-block 错 6px）；
+   截断移到内层 .lb（max-width+ellipsis），外壳 hover 底色保留 */
+.md-at-chip { display: inline; color: var(--at-ref); background: transparent; border-radius: 4px; }
+.md-at-chip .k { font-weight: 500; }
+.md-at-chip .lb { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.md-at-chip:hover { background: color-mix(in srgb, var(--at-ref) 14%, transparent); }
 .md-at-chip:hover { background: color-mix(in srgb, var(--at-ref) 14%, transparent); }
 .md-msg.is-user .md-at-chip { color: var(--at-ref); }
 /* 预览浮卡：md-card 同源视觉（挂 md-root 类取回 token 作用域；md-at-pop-root 抵消 .md-root 的 flex/height:100% 布局副作用；文本类 is-no-media 补满卡内衬背景） */
