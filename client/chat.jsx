@@ -45,11 +45,28 @@ function Receipt({ receipt }) {
 /** user 气泡渲染：先转义再按 mentions 把 @标题 替换成 chip（T06；无命中的裸 @ 保持普通文本）。 */
 function renderAtText(message) {
   const esc = String(message.text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  // 裸 @ 兜底：消息 text 里的 @token 一律 chip 化（用户追加拍板：历史/未登记的 @ 也统一超链接样式）
-  const bare = [...esc.matchAll(/@([^\s@]{1,40})/g)].map(m => m[1]).filter(t => t)
   const mentions = (Array.isArray(message.mentions) ? message.mentions : [])
     .filter(m => m && typeof m.title === 'string' && esc.includes(`@${m.title}`))
   const known = new Set(mentions.map(m => m.title))
+  // 裸 @ 兜底（用户追加拍板：历史/未登记的 @ 也统一超链接样式）：
+  // 金句类 title 本身是整段文本（含空格换行），定长正则切不准——改为把 esc 里所有未被登记 mention 覆盖的
+  // 「@ 到下一个空白」片段照常 chip 化（chip 内 .lb 截断显示），金句长文本由 .lb ellipsis 收住，不再裸奔一大段
+  const covered = mentions.flatMap(m => {
+    const spans = []
+    let from = 0
+    for (;;) {
+      const at = esc.indexOf(`@${m.title}`, from)
+      if (at < 0) break
+      spans.push([at, at + m.title.length + 1])
+      from = at + 1
+    }
+    return spans
+  })
+  const inCovered = pos => covered.some(([a, b]) => pos >= a && pos < b)
+  const bare = []
+  for (const m of esc.matchAll(/@([^\s@]{1,60})/g)) {
+    if (!inCovered(m.index)) bare.push(m[1])
+  }
   const all = [...mentions.map(m => m.title), ...bare.filter(t => !known.has(t))]
   if (!all.length) return esc
   let html = esc
