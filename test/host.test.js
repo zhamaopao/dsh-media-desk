@@ -1458,6 +1458,15 @@ test('T06 成稿页对话瘦身：<data> 只含焦点与被 @ 条目，素材正
   assert.doesNotMatch(prompts.user, /无关灵感标题甲/) // 全库其余条目不再注入
 })
 
+test('T06 实测追加：system 提示词带列举豁免（用户要求逐条说明时 reply 不受简短限制、不许谎称看不到）', () => {
+  const state = seed()
+  const prompts = chatPrompts(state, 'x', { focusId: state.items[0].id, now: NOW })
+  assert.match(prompts.system, /reply 不受简短限制/)
+  assert.match(prompts.system, /不要说看不到/)
+  const dock = chatPrompts(state, 'x', { focusId: null, now: NOW })
+  assert.match(dock.system, /reply 不受简短限制/)   // 全局 dock 同样受益，与 focusId 无关
+})
+
 test('T06 mentionMaterial：@ 灵感带其素材库全量快照，@ 快照只带该条，非法跳过', () => {
   const state = seed()
   const item = state.items[0]

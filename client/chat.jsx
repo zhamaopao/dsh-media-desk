@@ -42,22 +42,42 @@ function Receipt({ receipt }) {
   )
 }
 
-/** user 气泡渲染：先转义再按 mentions 把 @标题 替换成 chip（T06；无命中的裸 @ 保持普通文本）。 */
+/** T06 追加拍板（2026-12-15，用户实测第 2 轮修订）：@token 显示文本 = 标题第一行截到第一个空白 → 超 24 字符再截 → 有内容被藏掉补「…」。
+ * 显示 token 保证不含空白：镜像高亮/整块删/裸 @ chip 兜底正则全长命中，「@ 内容必须全蓝」不再依赖 mention 登记时机。
+ * 数据结构不变：mention 仍存全量 title，显示处处用 shortTitle 现算——旧消息 chip 自动统一，host 注入不受影响。 */
+const AT_DISPLAY_MAX = 24
+function shortTitle(title) {
+  const line = (String(title ?? '').split(/\r?\n/)[0] ?? '').trim()
+  const head = line.split(/\s/)[0] ?? line
+  const shown = head.length > AT_DISPLAY_MAX ? head.slice(0, AT_DISPLAY_MAX) : head
+  return shown.length < line.length ? `${shown}…` : shown
+}
+
+/** user 气泡渲染：先转义再按 mentions 把 @token 替换成 chip（T06；无命中的裸 @ 保持普通文本）。 */
 function renderAtText(message) {
   const esc = String(message.text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  // token 匹配（用户实测第 2 轮定稿）：显示 token = shortTitle（不含空白，超长末尾带「…」）。
+  // ① 新消息正文就是 shortTitle——直接命中；② 旧消息是全量 title 或更早的无省略号截断——逐一试三种形态；
+  // ③ 都不命中交给裸 @ 兜底（token 无空白，兜底正则全长命中，保证「@ 内容必须全蓝」无死角）
   const mentions = (Array.isArray(message.mentions) ? message.mentions : [])
-    .filter(m => m && typeof m.title === 'string' && esc.includes(`@${m.title}`))
-  const known = new Set(mentions.map(m => m.title))
+    .filter(m => m && typeof m.title === 'string')
+    .map(m => {
+      const display = shortTitle(m.title)
+      const legacy = display.replace(/…$/, '')   // 第一轮截断无省略号，历史消息兼容
+      const token = esc.includes(`@${m.title}`) ? m.title : (esc.includes(`@${display}`) ? display : (esc.includes(`@${legacy}`) ? legacy : null))
+      return { ...m, token }
+    })
+    .filter(m => m.token)
+  const known = new Set(mentions.map(m => m.token))
   // 裸 @ 兜底（用户追加拍板：历史/未登记的 @ 也统一超链接样式）：
-  // 金句类 title 本身是整段文本（含空格换行），定长正则切不准——改为把 esc 里所有未被登记 mention 覆盖的
-  // 「@ 到下一个空白」片段照常 chip 化（chip 内 .lb 截断显示），金句长文本由 .lb ellipsis 收住，不再裸奔一大段
+  // 显示 token 与裸 @ 段都不含空白，「@ 到下一个空白」正则全长命中——金句长文本不再裸奔，也不会断色
   const covered = mentions.flatMap(m => {
     const spans = []
     let from = 0
     for (;;) {
-      const at = esc.indexOf(`@${m.title}`, from)
+      const at = esc.indexOf(`@${m.token}`, from)
       if (at < 0) break
-      spans.push([at, at + m.title.length + 1])
+      spans.push([at, at + m.token.length + 1])
       from = at + 1
     }
     return spans
@@ -67,14 +87,20 @@ function renderAtText(message) {
   for (const m of esc.matchAll(/@([^\s@]{1,60})/g)) {
     if (!inCovered(m.index)) bare.push(m[1])
   }
-  const all = [...mentions.map(m => m.title), ...bare.filter(t => !known.has(t))]
+  const all = [...mentions.map(m => m.token), ...bare.filter(t => !known.has(t))]
   if (!all.length) return esc
   let html = esc
-  // 长 title 先替换：A 是 B 的前缀时（「夜巡」「夜巡酒保」），短先行会吃掉长 mention 的 @token（审查 Finding 1）
+  // 长 token 先替换：A 是 B 的前缀时（「夜巡」「夜巡酒保」），短先行会吃掉长 mention 的 @token（审查 Finding 1）
   // chip 结构对齐 DSH 官方 .reference：inline 外壳 + .k 记号 + .lb 内层截断——基线天然对齐（用户实测：inline-block 基线错 6px）
-  for (const title of [...new Set(all)].sort((a, b) => b.length - a.length)) {
-    const safe = title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    html = html.split(`@${safe}`).join(`<span class="md-at-chip"><span class="k"><i>@</i></span><span class="lb">${safe}</span></span>`)
+  // chip 文案统一 = shortTitle（≤24 字符 + 超长补「…」），输入框与消息流完全一致（用户实测第 2 轮拍板）：
+  // 旧消息正文里是全量 title 或无省略号截断，token 命中后 chip 重算 shortTitle 统一显示；
+  // 悬浮反查按 data-at 存的全量 title（截断显示查不到全标题）
+  for (const token of [...new Set(all)].sort((a, b) => b.length - a.length)) {
+    const safe = token.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    const full = mentions.find(m => m.token === token)?.title ?? token
+    const label = shortTitle(full).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    const fullAttr = full.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    html = html.split(`@${safe}`).join(`<span class="md-at-chip" data-at="${fullAttr}"><span class="k"><i>@</i></span><span class="lb">${label}</span></span>`)
   }
   return html
 }
@@ -97,7 +123,7 @@ function Message({ message, canUndoThis, onPreview }) {
         onMouseOver={hasChip ? (e) => {
           const chip = e.target.closest?.('.md-at-chip')
           if (!chip) return
-          const row = mentionOf(chip.textContent.replace(/^@/, ''))
+          const row = mentionOf(chip.dataset.at || chip.textContent.replace(/^@/, ''))
           if (row) onPreview.show(row, chip.getBoundingClientRect())
         } : undefined}
         onMouseOut={hasChip ? (e) => {
@@ -279,7 +305,15 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     if (!el) return
     const raw = input.current?.value ?? ''
     let html = raw.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-    html = html.replace(/@[^\s@]+\s+/g, m => `<b>${m}</b>`).replace(/@[^\s@]+$/, m => `<b>${m}</b>`)
+    // 高亮已登记 token（2026-12-15 实测修，第 2 轮定稿）：显示 token = shortTitle（不含空白），
+    // 旧通配正则 /@[^\s@]+\s+/ 在空格处断色（@ 后蓝、空格后白）——改为按登记表字面替换（一次合成单遍正则，
+    // 不会命中已插入的 <b> 标签内部；长 token 先排防前缀吞并），裸 @ 再用「成型 token」规则兜底（token 无空白，全长命中不断色）
+    const tokens = [...new Set(mentions.map(m => shortTitle(m.title)).filter(Boolean))].sort((a, b) => b.length - a.length)
+    if (tokens.length) {
+      const re = new RegExp(`@(${tokens.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'g')
+      html = html.replace(re, m => `<b>${m}</b>`)
+    }
+    html = html.replace(/(?<!>)@[^\s@<]+\s+/g, m => `<b>${m}</b>`).replace(/(?<!>)@[^\s@<]+$/g, m => `<b>${m}</b>`)
     el.innerHTML = html + '&#8203;'
     const ta = input.current
     if (ta) {
@@ -316,8 +350,11 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     const ta = input.current
     if (!ta || !at?.pending) return
     const { start, end } = at.pending
-    ta.value = `${ta.value.slice(0, start)}@${row.title}  ${ta.value.slice(end)}`
-    const pos = start + row.title.length + 3
+    // T06 追加拍板（2026-12-15）：正文插入 shortTitle 截断显示（无空白，镜像高亮/整块删/裸 @ 兜底正则全长命中）；
+    // mention 仍登记全量 title——host 注入按 id 拿全量标题+正文，不受显示截断影响
+    const display = shortTitle(row.title)
+    ta.value = `${ta.value.slice(0, start)}@${display}  ${ta.value.slice(end)}`
+    const pos = start + display.length + 3
     ta.setSelectionRange(pos, pos)
     setMentions(prev => (prev.some(x => x.id === row.id) ? prev : [...prev, { id: row.id, title: row.title }]))
     setAt(null)
@@ -483,20 +520,21 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
             if (event.nativeEvent.isComposing) return
             if (onAtKey(event)) return
             if (event.key === 'Backspace') {
-              // T06 删除节奏：光标紧贴完整 token（@标题␣ 单空格收尾）时整块删；双空格状态第一下走原生（删保护空格）。
-              // 标题可含空格（「的 5 个」）；整块删必须命中已登记 mention（终审 I1：手打的「@xxx 和 」这类裸 @ 段严禁被整段清掉）
+              // T06 删除节奏：光标紧贴完整 token（@显示文本␣ 单空格收尾）时整块删；双空格状态第一下走原生（删保护空格）。
+              // 正文 token 是 shortTitle 截断显示（2026-12-15 追加拍板），整块删按 shortTitle(x.title) 命中已登记 mention；
+              // 整块删必须命中已登记 mention（终审 I1：手打的「@xxx 和 」这类裸 @ 段严禁被整段清掉）
               const ta = event.currentTarget
               if (ta.selectionStart === ta.selectionEnd && !event.altKey && !event.ctrlKey) {
                 const before = ta.value.slice(0, ta.selectionStart)
                 const atPos = before.lastIndexOf('@')
                 const seg = atPos >= 0 ? before.slice(atPos) : ''
                 const title = seg.length >= 3 ? seg.slice(1, -1) : ''
-                if (seg.endsWith(' ') && !seg.endsWith('  ') && /^@\S/.test(seg) && title && mentions.some(x => x.title === title)) {
+                if (seg.endsWith(' ') && !seg.endsWith('  ') && /^@\S/.test(seg) && title && mentions.some(x => x.title === title || shortTitle(x.title) === title || shortTitle(x.title).replace(/…$/, '') === title)) {
                   event.preventDefault()
                   const start = ta.selectionStart - seg.length
                   ta.value = ta.value.slice(0, start) + ta.value.slice(ta.selectionEnd)
                   ta.setSelectionRange(start, start)
-                  removeMention(title)
+                  removeMention(mentions.find(x => x.title === title || shortTitle(x.title) === title || shortTitle(x.title).replace(/…$/, '') === title)?.title)
                   setText(ta.value)
                   renderMirror()
                 }
