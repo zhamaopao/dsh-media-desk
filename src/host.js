@@ -336,9 +336,13 @@ async function route(ctx, store, desk, req, res) {
   }
   if (method !== 'POST') return json(res, 405, { error: tr('不支持的方法') })
 
-  // 所有写操作都拒绝跨站请求
+  // 所有写操作都拒绝跨站请求。
+  // 0.3.0 桌面端：页面从 dsh-app:// 协议加载，Chromium 判发出的请求为 cross-site——
+  // 带 dsh-app:// Origin 的视为桌面 webview 自身（宿主 peer 鉴权已过），豁免。
   const site = req.headers['sec-fetch-site']
-  if (site && site !== 'same-origin' && site !== 'none') return json(res, 403, { error: tr('拒绝跨站请求') })
+  const origin = req.headers.origin
+  const desktopOrigin = typeof origin === 'string' && origin.startsWith('dsh-app://')
+  if (site && site !== 'same-origin' && site !== 'none' && !desktopOrigin) return json(res, 403, { error: tr('拒绝跨站请求') })
 
   if (path === 'upload') return handleUpload(req, store, res)
   const body = await readJson(req)
