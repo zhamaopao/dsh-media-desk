@@ -339,10 +339,7 @@ async function route(ctx, store, desk, req, res) {
   // 所有写操作都拒绝跨站请求。
   // 0.3.0 桌面端：页面从 dsh-app:// 协议加载，Chromium 判发出的请求为 cross-site——
   // 带 dsh-app:// Origin 的视为桌面 webview 自身（宿主 peer 鉴权已过），豁免。
-  const site = req.headers['sec-fetch-site']
-  const origin = req.headers.origin
-  const desktopOrigin = typeof origin === 'string' && origin.startsWith('dsh-app://')
-  if (site && site !== 'same-origin' && site !== 'none' && !desktopOrigin) return json(res, 403, { error: tr('拒绝跨站请求') })
+  if (!isCrossSiteWriteAllowed(req)) return json(res, 403, { error: tr('拒绝跨站请求') })
 
   if (path === 'upload') return handleUpload(req, store, res)
   const body = await readJson(req)
@@ -472,6 +469,32 @@ export function requestRejection(ctx, req) {
   return 403
 }
 
+/**
+ * 单请求鉴权：0.3.0 宿主鉴权后把 peer 作为 handler 末参传入，插件只放行 owner；
+ * 老版本没有 peer，仍走原 requestRejection/admit 双轨。
+ * @param {object} ctx - Cordis 上下文。
+ * @param {{headers: object}} req - HTTP 请求。
+ * @param {object} [peer] - 0.3.0 宿主传入的 PeerScope。
+ * @returns {number|undefined} 拒绝时的状态码；可以继续时为 undefined。
+ */
+export function authorizeRequest(ctx, req, peer) {
+  if (peer) return peer.principal?.kind === 'owner' ? undefined : 403
+  return requestRejection(ctx, req)
+}
+
+/**
+ * 写请求跨站保护：无 sec-fetch-site / same-origin / none 放行；
+ * 其它值仅当 Origin 是 dsh-app:// 前缀（桌面 webview）时豁免。Origin 不能单独作为鉴权。
+ * @param {{headers: object}} req - HTTP 请求。
+ * @returns {boolean} 是否允许继续处理写请求。
+ */
+export function isCrossSiteWriteAllowed(req) {
+  const site = req.headers?.['sec-fetch-site']
+  if (!site || site === 'same-origin' || site === 'none') return true
+  const origin = req.headers?.origin
+  return typeof origin === 'string' && origin.startsWith('dsh-app://')
+}
+
 export const name = 'dsh-media-desk'
 
 export default {
@@ -495,7 +518,7 @@ export default {
         try {
           // 0.3.0 webserver 默认 auth:'required'：peer 已由宿主鉴权（desktop = owner principal）。
           // 老版本无第三参且 peer undefined——走自研 requestRejection（connection.requestRejection 或 admit）。
-          const rejection = peer ? (peer.principal?.kind === 'owner' ? undefined : 403) : requestRejection(ctx, req)
+          const rejection = authorizeRequest(ctx, req, peer)
           if (rejection) {
             json(res, rejection, { error: tr('未授权') })
             return

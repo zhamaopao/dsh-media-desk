@@ -9,7 +9,7 @@ import { activeStyle, normalizeStyle, stylePrompts, styleToVoice } from '../src/
 import { articlePrompts, planPrompts } from '../src/ai.js'
 import { mergedMaterial } from '../src/ai.js'
 import { migrateState } from '../src/seed.js'
-import { requestRejection } from '../src/host.js'
+import plugin, { authorizeRequest, isCrossSiteWriteAllowed, requestRejection } from '../src/host.js'
 import { localIntent, parseWhen } from '../src/intents.js'
 import { computeInsights, exportSkill, proposeRules } from '../src/learn.js'
 import { applyOps } from '../src/ops.js'
@@ -182,6 +182,171 @@ test('requestRejection 0.3.0 admit 双轨：rejection 透传、peer 放行、无
   assert.equal(requestRejection({ get: () => ({ admit: () => ({ peer: {} }) }) }, req), undefined)
   // 两个方法都没有 → 拒
   assert.equal(requestRejection({ get: () => ({}) }, req), 403)
+})
+
+test('authorizeRequest：owner peer 放行，非 owner（含缺 principal）一律 403，无 peer 走旧 requestRejection/admit', () => {
+  const req = { headers: { cookie: 'x' } }
+  const legacy = { get: () => ({ requestRejection: () => undefined }) }
+  // 0.3.0：有 peer 只认 owner，不再询问 connection
+  assert.equal(authorizeRequest(legacy, req, { principal: { kind: 'owner' } }), undefined)
+  assert.equal(authorizeRequest({ get: () => ({ requestRejection: () => 401 }) }, req, { principal: { kind: 'owner' } }), undefined)
+  assert.equal(authorizeRequest(legacy, req, { principal: { kind: 'user' } }), 403)
+  assert.equal(authorizeRequest(legacy, req, { principal: {} }), 403)
+  assert.equal(authorizeRequest(legacy, req, { principal: undefined }), 403)
+  assert.equal(authorizeRequest(legacy, req, {}), 403)
+  // 无 peer：与 requestRejection 逐字一致（requestRejection 透传 / admit 双轨 / 无服务拒绝）
+  assert.equal(authorizeRequest({ get: () => ({ requestRejection: () => 401 }) }, req), 401)
+  assert.equal(authorizeRequest(legacy, req), undefined)
+  assert.equal(authorizeRequest({ get: () => ({ admit: () => ({ rejection: 403 }) }) }, req), 403)
+  assert.equal(authorizeRequest({ get: () => ({ admit: () => ({ peer: {} }) }) }, req), undefined)
+  assert.equal(authorizeRequest({ get: () => undefined }, req), 403)
+})
+
+test('isCrossSiteWriteAllowed：缺省/same-origin/none 与 dsh-app:// Origin 放行，其它跨站拒绝', () => {
+  const allowed = headers => isCrossSiteWriteAllowed({ headers })
+  assert.equal(allowed({}), true)
+  assert.equal(allowed({ 'sec-fetch-site': 'same-origin' }), true)
+  assert.equal(allowed({ 'sec-fetch-site': 'none' }), true)
+  assert.equal(allowed({ 'sec-fetch-site': 'cross-site', origin: 'dsh-app://desktop' }), true)
+  assert.equal(allowed({ 'sec-fetch-site': 'cross-site', origin: 'https://evil.example' }), false)
+  assert.equal(allowed({ 'sec-fetch-site': 'cross-site' }), false)
+  // 其它非安全值同样拒绝；Origin 必须真的是 dsh-app:// 前缀
+  assert.equal(allowed({ 'sec-fetch-site': 'same-site' }), false)
+  assert.equal(allowed({ 'sec-fetch-site': 'cross-site', origin: 'https://dsh-app.example' }), false)
+  assert.equal(allowed({ 'sec-fetch-site': 'cross-site', origin: 'dsh-app://' }), true)
+  assert.equal(isCrossSiteWriteAllowed({}), true)
+})
+
+async function hostPluginFixture(run) {
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-host-'))
+  const beforeHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    let handler = null
+    const legacy = { rejection: undefined, calls: 0 }
+    const ctx = {
+      // 0.2.x 形态：connection.requestRejection；无 tools 时 imageTool 返回 null（不联网/不真实生图）
+      get: name => name === 'connection'
+        ? { requestRejection: () => { legacy.calls += 1; return legacy.rejection } }
+        : undefined,
+      effect: fn => fn(),
+      webServer: { register: options => { handler = options.handler } },
+    }
+    plugin.apply(ctx)
+    assert.equal(typeof handler, 'function')
+    await run({ handler, legacy, dir })
+  } finally {
+    if (beforeHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = beforeHome
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+function callHost(handler, { method = 'GET', path, headers = {}, body, peer }) {
+  return new Promise((resolve, reject) => {
+    const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))]
+    let bodyReads = 0
+    const res = {
+      statusCode: 0,
+      headersSent: false,
+      headers: {},
+      setHeader(name, value) { this.headers[name.toLowerCase()] = value },
+      end(raw) {
+        this.headersSent = true
+        try {
+          resolve({ status: this.statusCode, headers: this.headers, body: raw ? JSON.parse(raw) : null, bodyReads })
+        } catch (err) {
+          reject(err)
+        }
+      },
+    }
+    const req = {
+      method,
+      url: `/media-desk/${path}`,
+      headers,
+      async *[Symbol.asyncIterator]() {
+        bodyReads += 1
+        for (const chunk of chunks) yield chunk
+      },
+    }
+    Promise.resolve(handler(req, res, peer)).catch(reject)
+  })
+}
+
+test('plugin.apply 接线：owner peer 放行、非 owner 403、无 peer 走旧鉴权；跨站写只豁免 dsh-app://', async () => {
+  await hostPluginFixture(async ({ handler, legacy }) => {
+    const owner = { principal: { kind: 'owner' } }
+    const asJson = res => assert.equal(res.headers['content-type'], 'application/json; charset=utf-8')
+    const getSettings = peer => callHost(handler, { method: 'GET', path: 'settings', headers: { 'sec-fetch-site': 'same-origin' }, peer })
+
+    // owner peer：200 JSON，进入 route 读到默认设置，不触碰旧 connection 鉴权
+    let res = await getSettings(owner)
+    assert.equal(res.status, 200)
+    asJson(res)
+    assert.equal(res.body.image.source, 'http')
+    assert.equal(res.body.imageToolAvailable, false)
+    assert.equal(legacy.calls, 0)
+
+    // 非 owner（含缺 principal）：403 未授权，不进入 route/store
+    for (const peer of [{ principal: { kind: 'user' } }, { principal: {} }, { principal: undefined }, {}]) {
+      res = await getSettings(peer)
+      assert.equal(res.status, 403)
+      asJson(res)
+      assert.deepEqual(res.body, { error: '未授权' })
+    }
+    assert.equal(legacy.calls, 0, '带 peer 时不回落旧鉴权')
+
+    // 无 peer：走旧 requestRejection（fake 可控制放行/拒绝）
+    res = await getSettings(undefined)
+    assert.equal(res.status, 200)
+    assert.equal(legacy.calls, 1)
+    legacy.rejection = 401
+    res = await getSettings(undefined)
+    assert.equal(res.status, 401)
+    asJson(res)
+    assert.deepEqual(res.body, { error: '未授权' })
+    assert.equal(legacy.calls, 2)
+    // owner peer 不受旧鉴权结果影响
+    res = await getSettings(owner)
+    assert.equal(res.status, 200)
+    assert.equal(legacy.calls, 2)
+    legacy.rejection = undefined
+
+    const postProbe = (headers, peer = owner) => callHost(handler, { method: 'POST', path: '__t07_probe__', headers, body: {}, peer })
+
+    // 桌面 webview：cross-site + dsh-app:// 越过 CSRF，进入分发；未匹配探测路径得到 404（不是 403）
+    res = await postProbe({ 'sec-fetch-site': 'cross-site', origin: 'dsh-app://desktop' })
+    assert.equal(res.status, 404)
+    asJson(res)
+    assert.deepEqual(res.body, { error: '接口不存在' })
+    assert.equal(res.bodyReads, 1, '已进入 route 并读请求体')
+
+    // 恶意跨站 Origin / 缺 Origin 的 cross-site：403 拒绝跨站请求且不进入分发（不读请求体）
+    for (const headers of [
+      { 'sec-fetch-site': 'cross-site', origin: 'https://evil.example' },
+      { 'sec-fetch-site': 'cross-site' },
+    ]) {
+      res = await postProbe(headers)
+      assert.equal(res.status, 403)
+      asJson(res)
+      assert.deepEqual(res.body, { error: '拒绝跨站请求' })
+      assert.equal(res.bodyReads, 0, 'CSRF 在分发/读请求体之前拦截')
+    }
+
+    // 无头 / 同源 / none 写请求保持放行，照常进入分发
+    for (const headers of [{ 'sec-fetch-site': 'same-origin' }, { 'sec-fetch-site': 'none' }, {}]) {
+      res = await postProbe(headers)
+      assert.equal(res.status, 404)
+      assert.deepEqual(res.body, { error: '接口不存在' })
+      assert.equal(res.bodyReads, 1)
+    }
+
+    // 顺序：先鉴权再判 CSRF。非 owner 带 dsh-app 跨站 Origin 得到 未授权，而不是 拒绝跨站请求
+    res = await postProbe({ 'sec-fetch-site': 'cross-site', origin: 'dsh-app://desktop' }, { principal: { kind: 'user' } })
+    assert.equal(res.status, 403)
+    assert.deepEqual(res.body, { error: '未授权' })
+    assert.equal(res.bodyReads, 0)
+  })
 })
 
 test('exportSkill 不导出示例规则和示例人物', async () => {

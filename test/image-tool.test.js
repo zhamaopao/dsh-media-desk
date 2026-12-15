@@ -20,6 +20,15 @@ function context(execute, names = ['image_generate']) {
   return { get: name => name === 'tools' ? tools : undefined }
 }
 const success = (batch, path) => ({ results: [{ callId: batch.calls[0].id, result: { isError: false, value: { paths: [path] } } }] })
+// 0.3 fake context：tools 只有 get + execute，不提供任何 0.2.x 发现接口。
+function contextV3(execute, definitions = { image_generate: DEFINITION }) {
+  const tools = {
+    get: name => definitions[name] ? { ...definitions[name], name } : undefined,
+    execute,
+  }
+  return { get: name => name === 'tools' ? tools : undefined }
+}
+const noToolExecution = () => assert.fail('tool discovery must never execute the image tool')
 
 async function fixture(run) {
   const dir = await mkdtemp(join(tmpdir(), 'media-desk-tool-'))
@@ -260,6 +269,301 @@ test('authenticated settings/test and readiness use the same tool backend; HTTP 
   assert.equal(generated, 1)
   ctx.get = name => name === 'tools' ? undefined : name === 'connection' ? { requestRejection: () => undefined } : undefined
   response = await request('GET', 'settings')
+  assert.equal(response.body.imageReady, false)
+  response = await request('POST', 'settings/test')
+  assert.equal(response.status, 400)
+  assert.match(response.body.error, /未找到订阅生图工具/)
+  assert.equal(generated, 1)
+}))
+
+test('0.3 discovery uses only get+execute, checks schema and prefers the alias', () => {
+  const ctx = contextV3(noToolExecution)
+  const tools = ctx.get('tools')
+  assert.deepEqual(Object.keys(tools).sort(), ['execute', 'get'])
+  assert.equal(typeof tools.executable, 'undefined')
+  assert.equal(typeof tools.selectExecutor, 'undefined')
+  const found = imageTool(ctx)
+  assert.deepEqual(Object.keys(found).sort(), ['name', 'tools'])
+  assert.equal(found.tools, tools)
+  assert.equal(found.name, 'image_generate')
+
+  const both = contextV3(noToolExecution, { image_generate: DEFINITION, dsh_subscriptions_image_generate: DEFINITION })
+  assert.equal(imageTool(both).name, 'dsh_subscriptions_image_generate')
+  const onlyAlias = contextV3(noToolExecution, { dsh_subscriptions_image_generate: DEFINITION })
+  assert.equal(imageTool(onlyAlias).name, 'dsh_subscriptions_image_generate')
+  const onlyNormal = contextV3(noToolExecution, { image_generate: DEFINITION })
+  assert.equal(imageTool(onlyNormal).name, 'image_generate')
+})
+
+test('0.3 discovery skips definitions missing the prompt or paths schema and falls back to the normal name', () => {
+  const variants = [
+    { parameters: { properties: { prompt: { type: 'number' } } }, output: DEFINITION.output },
+    { parameters: { properties: {} }, output: DEFINITION.output },
+    { parameters: { properties: { prompt: { type: 'string' } } } },
+    { parameters: DEFINITION.parameters, output: { schema: { properties: { paths: { type: 'string' } } } } },
+    { parameters: DEFINITION.parameters, output: { schema: { properties: {} } } },
+    { parameters: DEFINITION.parameters },
+    { output: DEFINITION.output },
+  ]
+  variants.forEach((definition, index) => {
+    assert.equal(imageTool(contextV3(noToolExecution, { image_generate: definition })), null, `variant ${index} should be rejected`)
+    assert.equal(imageTool(contextV3(noToolExecution, { dsh_subscriptions_image_generate: definition })), null, `alias variant ${index} should be rejected`)
+  })
+  const fromPrompt = contextV3(noToolExecution, { dsh_subscriptions_image_generate: variants[0], image_generate: DEFINITION })
+  assert.equal(imageTool(fromPrompt).name, 'image_generate')
+  const fromPaths = contextV3(noToolExecution, { dsh_subscriptions_image_generate: variants[3], image_generate: DEFINITION })
+  assert.equal(imageTool(fromPaths).name, 'image_generate')
+})
+
+test('0.3 discovery fails closed without tools/get/execute or when get throws, and never dispatches', () => {
+  let executes = 0
+  const execute = () => { executes++; assert.fail('must not dispatch') }
+  assert.equal(imageTool({ get: () => undefined }), null)
+  assert.equal(imageTool({ get: () => null }), null)
+  assert.equal(imageTool({ get: () => ({ get: () => ({ ...DEFINITION, name: 'image_generate' }) }) }), null)
+  assert.equal(imageTool({ get: () => ({ execute }) }), null)
+  assert.equal(imageTool({ get: () => ({ executable: () => ({ ...DEFINITION, name: 'image_generate' }), execute }) }), null)
+  assert.equal(imageTool({ get: () => ({ executable: () => ({ ...DEFINITION, name: 'image_generate' }), selectExecutor: () => ({}), execute }) }), null)
+  assert.equal(imageTool({ get: () => ({ get: () => { throw new Error('registry unloaded') }, execute }) }), null)
+  assert.equal(imageTool({ get: () => ({ get: name => { if (name === 'image_generate') throw new Error('registry unloaded'); return undefined }, execute }) }), null)
+  assert.equal(executes, 0)
+})
+
+test('0.3 discovery never treats the PTC root as an image tool or calls execute', async () => {
+  let executes = 0
+  const execute = async () => { executes++; return { results: [] } }
+  const ptc = contextV3(execute, { run_code: { parameters: { properties: { prompt: { type: 'string' } } }, output: DEFINITION.output } })
+  assert.equal(imageTool(ptc), null)
+  const onlyRunCode = {
+    get: () => ({
+      get: name => name === 'run_code' ? { ...DEFINITION, name: 'run_code' } : undefined,
+      execute,
+    }),
+  }
+  assert.equal(imageTool(onlyRunCode), null)
+  await assert.rejects(generateToolImage(ptc, {}, 'p'), e => e.permanent && /未找到/.test(e.message))
+  assert.equal(executes, 0)
+})
+
+test('0.3 discovery re-reads get on every call and does not cache availability', () => {
+  const definitions = {}
+  const ctx = contextV3(noToolExecution, definitions)
+  const tools = ctx.get('tools')
+  const rawGet = tools.get
+  const lookups = []
+  tools.get = name => { lookups.push(name); return rawGet(name) }
+  assert.equal(imageTool(ctx), null)
+  assert.deepEqual(lookups, ['dsh_subscriptions_image_generate', 'image_generate'])
+  lookups.length = 0
+  definitions.image_generate = DEFINITION
+  assert.equal(imageTool(ctx).name, 'image_generate')
+  assert.deepEqual(lookups, ['dsh_subscriptions_image_generate', 'image_generate'])
+  lookups.length = 0
+  definitions.dsh_subscriptions_image_generate = DEFINITION
+  assert.equal(imageTool(ctx).name, 'dsh_subscriptions_image_generate')
+  assert.deepEqual(lookups, ['dsh_subscriptions_image_generate'])
+  lookups.length = 0
+  delete definitions.image_generate
+  delete definitions.dsh_subscriptions_image_generate
+  assert.equal(imageTool(ctx), null)
+  assert.deepEqual(lookups, ['dsh_subscriptions_image_generate', 'image_generate'])
+  definitions.image_generate = DEFINITION
+  assert.equal(imageTool(ctx).name, 'image_generate')
+})
+
+test('mixed legacy/0.3 environments lock onto the old path and never consult get', () => {
+  let getCalls = 0
+  const get = () => { getCalls++; return { ...DEFINITION, name: 'dsh_subscriptions_image_generate' } }
+  const legacy = {
+    executable: name => name === 'image_generate' ? { ...DEFINITION, name } : undefined,
+    selectExecutor: () => ({ describe: definitions => ({ schemas: definitions }) }),
+    get,
+    execute: noToolExecution,
+  }
+  const ctxFor = tools => ({ get: name => name === 'tools' ? tools : undefined })
+  const found = imageTool(ctxFor(legacy))
+  assert.equal(found.name, 'image_generate')
+  assert.equal(found.tools, legacy)
+  assert.equal(getCalls, 0)
+  // 旧路径不支持直接调用时仍返回 null，不回退到 get。
+  const ptcLegacy = { ...legacy, selectExecutor: () => ({ describe: () => ({ schemas: [{ name: 'run_code' }] }) }) }
+  assert.equal(imageTool(ctxFor(ptcLegacy)), null)
+  assert.equal(getCalls, 0)
+  const noSelect = { executable: legacy.executable, get, execute: legacy.execute }
+  assert.equal(imageTool(ctxFor(noSelect)), null)
+  assert.equal(getCalls, 0)
+  const noMatch = { ...legacy, executable: () => undefined }
+  assert.equal(imageTool(ctxFor(noMatch)), null)
+  assert.equal(getCalls, 0)
+})
+
+test('0.3 execution sends only the public batch shape and reads result.value.paths[0]', async () => fixture(async ({ path }) => {
+  let calls = 0
+  const ctx = contextV3(async batch => {
+    calls++
+    assert.deepEqual(Object.keys(batch).sort(), ['calls', 'signal'])
+    assert.equal(batch.calls.length, 1)
+    const call = batch.calls[0]
+    assert.deepEqual(Object.keys(call).sort(), ['arguments', 'id', 'name', 'type'])
+    assert.equal(call.type, 'tool-call')
+    assert.match(call.id, /^media-desk:/)
+    assert.equal(call.name, 'dsh_subscriptions_image_generate')
+    assert.deepEqual(JSON.parse(call.arguments), { prompt: 'paper boat', size: '1536x1024', quality: 'high' })
+    assert.equal(batch.signal.aborted, false)
+    return success(batch, path)
+  }, { image_generate: DEFINITION, dsh_subscriptions_image_generate: DEFINITION })
+  const result = await generateToolImage(ctx, { apiKey: 'never-forward', model: 'ignored', extra: '{"prompt":"ignored"}', size: '1024x768', quality: 'standard', toolSize: '1536x1024', toolQuality: 'high' }, 'paper boat')
+  assert.deepEqual(result, { buffer: PNG, ext: '.png' })
+  assert.equal(calls, 1)
+  let omitted
+  const minimal = contextV3(async batch => { omitted = JSON.parse(batch.calls[0].arguments); return success(batch, path) })
+  await generateToolImage(minimal, {}, 'simple')
+  assert.deepEqual(omitted, { prompt: 'simple' })
+}))
+
+test('0.3 failures keep legacy semantics: permanent, no retry/HTTP fallback, abort and argument validation', async () => {
+  let calls = 0
+  const quota = contextV3(async batch => {
+    calls++
+    return { results: [{ callId: batch.calls[0].id, result: { isError: true, error: { message: 'quota 429' } } }] }
+  })
+  await assert.rejects(generateToolImage(quota, {}, 'p'), e => e.permanent && /quota 429/.test(e.message) && e.cause instanceof Error)
+  assert.equal(calls, 1)
+  const errorOf = result => contextV3(async batch => ({ results: [{ callId: batch.calls[0].id, result }] }))
+  await assert.rejects(generateToolImage(errorOf({ isError: true, error: { message: 'unknown', info: { code: 'UNKNOWN_TOOL' } } }), {}, 'p'), e => e.permanent && /原生工具执行器/.test(e.message))
+  await assert.rejects(generateToolImage(errorOf({ isError: true, error: { message: 'y'.repeat(600) } }), {}, 'p'), e => e.permanent && e.message.includes('y'.repeat(500)) && !e.message.includes('y'.repeat(501)))
+  await assert.rejects(generateToolImage(contextV3(async () => { throw new Error('executor missing') }), {}, 'p'), e => e.permanent && e.message === 'executor missing')
+  await assert.rejects(generateToolImage(contextV3(async () => { throw Object.freeze(new Error('frozen 429')) }), {}, 'p'), e => e.permanent && e.message === 'frozen 429')
+  await assert.rejects(generateToolImage(contextV3(async () => { throw 'plain failure' }), {}, 'p'), e => e.permanent && e.message === 'plain failure')
+  await assert.rejects(generateToolImage(contextV3(async () => ({ results: [] })), {}, 'p'), e => e.permanent && /没有返回图片/.test(e.message))
+  await assert.rejects(generateToolImage(contextV3(async () => ({ results: [{ callId: 'wrong', result: { isError: false, value: { paths: ['ignored'] } } }] })), {}, 'p'), /没有返回图片/)
+  await assert.rejects(generateToolImage(errorOf({ isError: false, value: { paths: [] } }), {}, 'p'), /没有返回图片/)
+  await assert.rejects(generateToolImage(errorOf({ isError: false, value: {} }), {}, 'p'), /没有返回图片/)
+
+  const noDispatch = contextV3(() => assert.fail('must not dispatch'))
+  await assert.rejects(generateToolImage(noDispatch, { toolSize: '2048x2048' }, 'p'), e => e.permanent && /尺寸/.test(e.message))
+  await assert.rejects(generateToolImage(noDispatch, { toolQuality: 'ultra' }, 'p'), e => e.permanent && /质量/.test(e.message))
+  await assert.rejects(generateToolImage(noDispatch, {}, 'p', { signal: AbortSignal.abort() }), e => e.name === 'AbortError' && e.permanent)
+  const controller = new AbortController()
+  let receivedSignal
+  const aborting = contextV3(async batch => {
+    receivedSignal = batch.signal
+    controller.abort()
+    assert.equal(batch.signal.aborted, true)
+    batch.signal.throwIfAborted()
+  })
+  await assert.rejects(generateToolImage(aborting, {}, 'p', { signal: controller.signal }), e => e.name === 'AbortError' && e.permanent)
+  assert.equal(receivedSignal.aborted, true)
+
+  let missingCalls = 0
+  const missing = contextV3(async () => { missingCalls++; return { results: [] } }, {})
+  await assert.rejects(generateToolImage(missing, {}, 'p'), e => e.permanent && /未找到/.test(e.message))
+  assert.equal(missingCalls, 0)
+})
+
+test('0.3 backend keeps path, realpath, image and size safety checks', async t => fixture(async ({ dir, root, path }) => {
+  const attempt = candidate => generateToolImage(contextV3(async batch => success(batch, candidate)), {}, 'p')
+  await assert.rejects(attempt('relative.png'), /路径无效/)
+  await assert.rejects(attempt('https://example.com/image.png'), /路径无效/)
+  const outside = join(dir, 'outside.png')
+  await writeFile(outside, PNG)
+  await assert.rejects(attempt(outside), /路径无效/)
+  const sibling = join(dir, 'plugins', 'subscriptions', 'images-sibling')
+  await mkdir(sibling)
+  await writeFile(join(sibling, 'image.png'), PNG)
+  await assert.rejects(attempt(join(sibling, 'image.png')), /路径无效/)
+  await writeFile(path, '<html>not an image</html>')
+  await assert.rejects(attempt(path), /不是图片/)
+  await writeFile(path, Buffer.alloc(40_000_001))
+  await assert.rejects(attempt(path), /太大/)
+  // 目录输出不得当作图片导入。
+  await assert.rejects(attempt(root), /路径无效/)
+  await writeFile(path, PNG)
+  const outsideDir = join(dir, 'outside')
+  await mkdir(outsideDir)
+  await writeFile(join(outsideDir, 'private.png'), PNG)
+  const escape = join(root, 'escape')
+  try { await symlink(outsideDir, escape, process.platform === 'win32' ? 'junction' : 'dir') }
+  catch (e) { if (e.code === 'EPERM') return t.skip('symlinks unavailable'); throw e }
+  try {
+    await assert.rejects(attempt(join(escape, 'private.png')), /路径无效/)
+  } finally {
+    if (process.platform === 'win32') await rmdir(escape)
+    else await unlink(escape)
+  }
+}))
+
+test('0.3 backend integrates with Producer, regenerate and settings readiness', async () => fixture(async ({ dir, path }) => {
+  const store = new Store(join(dir, 'desk'))
+  await store.read()
+  const settings = new Settings(store.root)
+  await settings.update({ image: { source: 'tool' }, imageCount: 1, shotCount: 1 })
+  const ctx = contextV3(async batch => success(batch, path))
+  const missing = contextV3(() => assert.fail('must not dispatch'), {})
+  assert.equal(imageReady(await settings.read(), Boolean(imageTool(ctx))), true)
+  assert.equal(publicSettings(await settings.read(), Boolean(imageTool(ctx))).imageToolAvailable, true)
+  assert.equal(imageReady(await settings.read(), Boolean(imageTool(missing))), false)
+  assert.equal(publicSettings(await settings.read(), Boolean(imageTool(missing))).imageToolAvailable, false)
+  const producer = new Producer({ store, settings, ready: saved => imageReady(saved, Boolean(imageTool(ctx))), generate: (image, prompt, options) => generateToolImage(ctx, image, prompt, options), callText: async () => { throw new Error('offline') } })
+  const state = await store.read()
+  const id = state.items[0].id
+  await store.mutate('test', draft => { draft.items.find(row => row.id === id).production = {}; return draft })
+  await producer.run(id, { controller: new AbortController(), planText: '', text: '' })
+  const done = (await store.read()).items.find(row => row.id === id).production
+  assert.equal(done.status, 'done')
+  assert.equal(done.cover.status, 'done')
+  assert.ok(done.cover.src)
+  assert.equal(done.images[0].status, 'done')
+  assert.equal(done.shots[0].status, 'done')
+  assert.equal(done.needsProvider, undefined)
+  let redrawn = 0
+  const generate = producer.generate
+  producer.generate = async (...args) => { redrawn++; return generate(...args) }
+  await producer.regenerate(id, 'image:0')
+  // regenerate 是有意 detached 的；清理测试目录前先等本测试的资产收尾。
+  while (producer.assets.size) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(redrawn, 1)
+  assert.equal((await store.read()).items.find(row => row.id === id).production.images[0].status, 'done')
+  assert.equal(producer.ready(await settings.read()), true)
+  // 反向：0.3 工具消失后 readiness 立即为 false，且不会派发执行。
+  const unavailable = new Producer({ store, settings, ready: saved => imageReady(saved, Boolean(imageTool(missing))), generate: (image, prompt, options) => generateToolImage(missing, image, prompt, options), callText: async () => { throw new Error('offline') } })
+  assert.equal(unavailable.ready(await settings.read()), false)
+  await assert.rejects(generateToolImage(missing, {}, 'p'), /未找到/)
+}))
+
+test('0.3 backend wires through authenticated settings/test routes with positive and negative readiness', async () => fixture(async ({ path }) => {
+  let handler, generated = 0
+  const baseCtx = contextV3(async batch => { generated++; return success(batch, path) })
+  const baseGet = baseCtx.get
+  const ctx = {
+    get: name => name === 'connection' ? { requestRejection: () => undefined } : baseGet(name),
+    effect: fn => fn(),
+    webServer: { register: options => { handler = options.handler } },
+  }
+  plugin.apply(ctx)
+  const request = (method, route, body = {}) => new Promise(resolve => {
+    const res = { headersSent: false, setHeader() {}, end(raw) { resolve({ status: this.statusCode, body: JSON.parse(raw) }) } }
+    handler({ method, url: `/media-desk/${route}`, headers: { 'sec-fetch-site': 'same-origin' }, async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(body)) } }, res)
+  })
+  let response = await request('GET', 'settings')
+  assert.equal(response.body.imageToolAvailable, true)
+  assert.equal(response.body.imageReady, false)
+  response = await request('POST', 'settings/test')
+  assert.equal(response.status, 400)
+  assert.equal(generated, 0)
+  await request('GET', 'state')
+  response = await request('POST', 'settings', { image: { source: 'tool' } })
+  assert.equal(response.status, 200, JSON.stringify(response.body))
+  assert.equal(response.body.imageToolAvailable, true)
+  assert.equal(response.body.imageReady, true)
+  response = await request('POST', 'settings/test')
+  assert.equal(response.status, 200)
+  assert.match(response.body.src, /^media-desk\/files\//)
+  assert.equal(generated, 1)
+  // 反向：0.3 工具从 root 消失后，设置读取与试画都失败关闭，不派发执行。
+  ctx.get = name => name === 'connection' ? { requestRejection: () => undefined } : name === 'tools' ? { get: () => undefined, execute: () => assert.fail('must not dispatch') } : baseGet(name)
+  response = await request('GET', 'settings')
+  assert.equal(response.body.imageToolAvailable, false)
   assert.equal(response.body.imageReady, false)
   response = await request('POST', 'settings/test')
   assert.equal(response.status, 400)
