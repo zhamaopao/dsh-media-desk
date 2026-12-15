@@ -173,6 +173,17 @@ test('requestRejection 没有鉴权服务时拒绝，有服务时听它的', () 
   assert.equal(seen.headers, req.headers)
 })
 
+test('requestRejection 0.3.0 admit 双轨：rejection 透传、peer 放行、无服务仍拒', () => {
+  const req = { headers: { cookie: 'x' } }
+  // 0.3.0：connection.admit 返回 {rejection: 401|403} → 透传
+  assert.equal(requestRejection({ get: () => ({ admit: () => ({ rejection: 401 }) }) }, req), 401)
+  assert.equal(requestRejection({ get: () => ({ admit: () => ({ rejection: 403 }) }) }, req), 403)
+  // admit 返回 {peer} → 放行
+  assert.equal(requestRejection({ get: () => ({ admit: () => ({ peer: {} }) }) }, req), undefined)
+  // 两个方法都没有 → 拒
+  assert.equal(requestRejection({ get: () => ({}) }, req), 403)
+})
+
 test('exportSkill 不导出示例规则和示例人物', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'media-desk-skill-'))
   try {

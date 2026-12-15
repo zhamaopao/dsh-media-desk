@@ -451,14 +451,21 @@ async function route(ctx, store, desk, req, res) {
 /**
  * Web 服务不会替插件路由鉴权，所以每个请求都要自己走一遍 Host/Origin 和登录凭证检查。
  * 拿不到鉴权服务时一律拒绝。
+ * 0.3.0 起 webserver 默认 auth:'required'，peer 作为 handler 第三参传入（插件自研检查只需认 owner）；
+ * 老版本 handler 没有 peer——走原 connection.requestRejection。
  * @param {object} ctx - Cordis 上下文。
  * @param {{headers: object}} req - HTTP 请求。
  * @returns {number|undefined} 拒绝时的状态码；可以继续时为 undefined。
  */
 export function requestRejection(ctx, req) {
   const connection = ctx.get('connection')
-  if (typeof connection?.requestRejection !== 'function') return 403
-  return connection.requestRejection({ headers: req.headers })
+  if (typeof connection?.requestRejection === 'function') return connection.requestRejection({ headers: req.headers })
+  if (typeof connection?.admit === 'function') {
+    // 0.3.x 兜底（webserver 未传 peer 的注册形态）：admit 返回 {rejection} 或 {peer}
+    const admission = connection.admit({ headers: req.headers })
+    return admission && 'rejection' in admission ? admission.rejection : undefined
+  }
+  return 403
 }
 
 export const name = 'dsh-media-desk'
@@ -480,9 +487,11 @@ export default {
     ctx.effect(() => ctx.webServer.register({
       kind: 'prefix',
       path: '/media-desk',
-      handler: async (req, res) => {
+      handler: async (req, res, peer) => {
         try {
-          const rejection = requestRejection(ctx, req)
+          // 0.3.0 webserver 默认 auth:'required'：peer 已由宿主鉴权（desktop = owner principal）。
+          // 老版本无第三参且 peer undefined——走自研 requestRejection（connection.requestRejection 或 admit）。
+          const rejection = peer ? (peer.principal?.kind === 'owner' ? undefined : 403) : requestRejection(ctx, req)
           if (rejection) {
             json(res, rejection, { error: tr('未授权') })
             return
