@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -1814,5 +1814,199 @@ test('T08 C6 tags 合并去重；C4 封面只在无 media 时落盘', async () =
     const itemB = (await store.read()).items.find(row => row.id === b.target)
     assert.equal(itemB.media.src, 'media-desk/files/own.png', '已有 media 不覆盖')
     assert.deepEqual(itemB.tags, ['旅行', '随笔'])
+  })
+})
+
+// ---------- T09 存储清理 ----------
+test('T09 collectRefs：state 全量 JSON 引用收集（含新字段自动覆盖）', async () => {
+  const { collectRefs } = await import('../src/storage.js')
+  const state = {
+    items: [
+      { media: { src: 'media-desk/files/a.png', poster: 'media-desk/files/a-poster.jpg' } },
+      { production: { cover: { src: 'media-desk/files/b.jpg' }, coverSrc: 'media-desk/files/c.jpg', images: [{ src: 'media-desk/files/d.png' }], shots: [{ src: 'media-desk/files/e.png' }] } },
+      { merges: [{ media: { src: 'media-desk/files/f.png' } }] },
+    ],
+    // 不在已知字段清单里的位置也命中——这是正则方案的卖点
+    futureField: { somewhere: 'media-desk/files/g.webp' },
+  }
+  const refs = collectRefs(state)
+  assert.deepEqual([...refs].sort(), ['a-poster.jpg', 'a.png', 'b.jpg', 'c.jpg', 'd.png', 'e.png', 'f.png', 'g.webp'])
+  assert.equal(collectRefs(null).size, 0)
+})
+
+test('T09 collectUndoRefs：撤销栈快照内引用不算孤儿', async () => {
+  const { collectUndoRefs } = await import('../src/storage.js')
+  const entries = [
+    { label: '删条目', before: JSON.stringify({ items: [{ media: { src: 'media-desk/files/g.png' } }] }), after: JSON.stringify({ items: [] }) },
+    { label: '无媒体', before: '{"a":1}', after: '{"a":2}' },
+    null,
+  ]
+  assert.deepEqual([...collectUndoRefs(entries)], ['g.png'])
+  assert.equal(collectUndoRefs(undefined).size, 0, '栈为空/缺方法时容错')
+  // store 侧接缝：mutate 一次带媒体引用的 op，undo 栈快照里能抽出来
+  const { Store } = await import('../src/store.js')
+  const store = new Store(await mkdtemp(join(tmpdir(), 't09-store-')))
+  try {
+    await store.mutate('改', draft => { draft.items[0].media = { src: 'media-desk/files/h.png' }; return draft })
+    assert.ok(store.getUndoRefs().has('h.png'))
+  } finally { await rm(store.root, { recursive: true, force: true }) }
+})
+
+test('T09 scanOrphans：在用/孤儿/5分钟内三分；.trash 与隐藏文件跳过', async () => {
+  const { scanOrphans } = await import('../src/storage.js')
+  const dir = await mkdtemp(join(tmpdir(), 't09-scan-'))
+  try {
+    await writeFile(join(dir, 'live.png'), 'x')
+    await writeFile(join(dir, 'orphan.png'), 'hello!')
+    await writeFile(join(dir, 'fresh.png'), 'x')
+    await writeFile(join(dir, '.hidden.png'), 'x')
+    await mkdir(join(dir, '.trash'))
+    await writeFile(join(dir, '.trash', 'old.png'), 'x')
+    const old = new Date(Date.now() - 10 * 60000)
+    for (const f of ['live.png', 'orphan.png']) await utimes(join(dir, f), old, old)
+    const orphans = await scanOrphans(dir, new Set(['live.png']), new Date())
+    assert.deepEqual(orphans.map(o => o.file), ['orphan.png'], 'fresh（5 分钟内）与隐藏/.trash 跳过')
+    assert.equal(orphans[0].size, 6)
+    // 目录里若混进子目录也不算（entry.isFile 过滤）；live 集为空时 live.png 也成孤儿
+    await mkdir(join(dir, 'subdir'))
+    assert.deepEqual((await scanOrphans(dir, new Set(), new Date())).map(o => o.file), ['live.png', 'orphan.png'])
+    // 目录不存在 → 空数组不炸
+    assert.deepEqual(await scanOrphans(join(dir, 'nope'), new Set(), new Date()), [])
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('T09 cleanUp：孤儿挪 .trash + 重名 .bak + 过期 unlink；purgeExpiredTrash 只清回收站', async () => {
+  const { cleanUp, purgeExpiredTrash } = await import('../src/storage.js')
+  const dir = await mkdtemp(join(tmpdir(), 't09-clean-'))
+  try {
+    await writeFile(join(dir, 'o1.png'), 'x')
+    await writeFile(join(dir, 'o2.png'), 'yy')
+    await mkdir(join(dir, '.trash'))
+    await writeFile(join(dir, '.trash', 'o1.png'), 'old')
+    await writeFile(join(dir, '.trash', 'ancient.png'), 'x')
+    const ancient = new Date(Date.now() - 40 * 86400000)
+    await utimes(join(dir, '.trash', 'ancient.png'), ancient, ancient)
+    const r = await cleanUp(dir, [{ file: 'o1.png', size: 1 }, { file: 'o2.png', size: 2 }], new Date())
+    assert.equal(r.moved, 2)
+    assert.equal(r.movedBytes, 3)
+    assert.equal(r.purged, 1, 'ancient.png 过期删除')
+    assert.equal(r.purgedBytes, 1)
+    const trashFiles = (await readdir(join(dir, '.trash'))).sort()
+    assert.equal(trashFiles.includes('ancient.png'), false, '过期文件已物理删除')
+    assert.equal(trashFiles.includes('o2.png'), true, '无撞名直接挪入')
+    assert.ok(trashFiles.some(f => f.startsWith('o1.png.bak-')), '撞名加 .bak-时间戳')
+    assert.deepEqual((await readdir(dir)).filter(f => f !== '.trash'), [], '孤儿已离开 files/')
+    // purgeExpiredTrash：30 天内不动
+    await writeFile(join(dir, '.trash', 'recent.png'), 'x')
+    const p = await purgeExpiredTrash(dir, new Date())
+    assert.deepEqual(p, { purged: 0, purgedBytes: 0 })
+    assert.ok((await readdir(join(dir, '.trash'))).includes('recent.png'))
+    // 无 .trash 目录也不炸
+    const bare = await mkdtemp(join(tmpdir(), 't09-bare-'))
+    try { assert.deepEqual(await purgeExpiredTrash(bare, new Date()), { purged: 0, purgedBytes: 0 }) }
+    finally { await rm(bare, { recursive: true, force: true }) }
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('T09 emptyTrash：.trash 全部物理删除（无视 30 天）；空/无目录返回 0', async () => {
+  const { emptyTrash } = await import('../src/storage.js')
+  const dir = await mkdtemp(join(tmpdir(), 't09-empty-'))
+  try {
+    await mkdir(join(dir, '.trash'))
+    await writeFile(join(dir, '.trash', 'a.png'), '123')
+    await writeFile(join(dir, '.trash', 'b.jpg'), '12')
+    await writeFile(join(dir, '.trash', 'c.webp'), '1')
+    // 刚挪入的也删——emptyTrash 不看 mtime，用户点了确认就是全删
+    const fresh = new Date()
+    await utimes(join(dir, '.trash', 'a.png'), fresh, fresh)
+    const r = await emptyTrash(dir)
+    assert.equal(r.purged, 3)
+    assert.equal(r.purgedBytes, 6)
+    assert.deepEqual(await readdir(join(dir, '.trash')), [], '目录还在但已清空')
+    // 空目录 → 0；目录不存在 → 也不炸
+    assert.deepEqual(await emptyTrash(dir), { purged: 0, purgedBytes: 0 })
+    const bare = await mkdtemp(join(tmpdir(), 't09-empty-bare-'))
+    try { assert.deepEqual(await emptyTrash(bare), { purged: 0, purgedBytes: 0 }) }
+    finally { await rm(bare, { recursive: true, force: true }) }
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('T09 路由：POST storage/empty-trash 后 .trash 清空、账目 trash 归零', async () => {
+  const { storageEmptyTrashRoute } = await import('../src/host.js')
+  await hostFixture(async ({ store }) => {
+    await store.read()
+    await writeFile(join(store.filesDir, 'live.png'), '1234')
+    await mkdir(join(store.filesDir, '.trash'))
+    await writeFile(join(store.filesDir, '.trash', 'x.png'), '12')
+    await writeFile(join(store.filesDir, '.trash', 'y.png'), '123')
+    await store.mutate('引用', draft => { draft.items = [{ id: 'i1', media: { src: 'media-desk/files/live.png' } }]; return draft })
+    const r = await storageEmptyTrashRoute(store)
+    assert.equal(r.purged, 2)
+    assert.equal(r.purgedBytes, 5)
+    assert.deepEqual(r.trash, { bytes: 0, count: 0, expired: { bytes: 0, count: 0 } }, '回收站账目归零')
+    assert.equal(r.used.count, 1, '在用文件不受影响')
+    assert.deepEqual((await readdir(join(store.filesDir, '.trash'))), [], '.trash 物理清空')
+  })
+})
+
+test('T09 cleanUp C1：老孤儿挪入 .trash 后不被同请求 purge（mtime 重置为挪入时刻）', async () => {
+  const { cleanUp } = await import('../src/storage.js')
+  const dir = await mkdtemp(join(tmpdir(), 't09-old-'))
+  try {
+    // 40 天前生成、引用早已删除的老孤儿——正是 README 实测的主力场景
+    await writeFile(join(dir, 'veteran.png'), 'x')
+    const ancient = new Date(Date.now() - 40 * 86400000)
+    await utimes(join(dir, 'veteran.png'), ancient, ancient)
+    const now = new Date()
+    const r = await cleanUp(dir, [{ file: 'veteran.png', size: 1 }], now)
+    assert.equal(r.moved, 1)
+    assert.equal(r.purged, 0, '挪入的老孤儿不能在同一请求内被物理删除')
+    const trashFiles = (await readdir(join(dir, '.trash'))).filter(f => !f.startsWith('.'))
+    assert.deepEqual(trashFiles, ['veteran.png'], '误删可找回承诺：文件仍在回收站')
+    const info = await stat(join(dir, '.trash', 'veteran.png'))
+    assert.ok(Math.abs(info.mtimeMs - now.getTime()) < 60000, '回收站时钟已重置：mtime ≈ 挪入时刻，30 天倒计时从此起算')
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('T09 路由：GET storage/stats 三行账目与文件系统一致；POST storage/clean 后孤儿归零、undo 豁免', async () => {
+  const { storageStatsRoute, storageCleanRoute } = await import('../src/host.js')
+  await hostFixture(async ({ store, desk }) => {
+    await store.read() // 先建 files/ 目录
+    // 引用：state 引用 live.png；undo 栈引用 undo.png
+    await writeFile(join(store.filesDir, 'live.png'), '1234')
+    await writeFile(join(store.filesDir, 'undo.png'), '12')
+    await writeFile(join(store.filesDir, 'orphan.png'), '123456')
+    await writeFile(join(store.filesDir, 'orphan2.png'), '1')
+    await writeFile(join(store.filesDir, 'fresh.png'), '1')
+    await mkdir(join(store.filesDir, '.trash'))
+    await writeFile(join(store.filesDir, '.trash', 'tr.png'), '123')
+    await writeFile(join(store.filesDir, '.trash', 'stale.png'), '12')
+    const stale = new Date(Date.now() - 40 * 86400000)
+    await utimes(join(store.filesDir, '.trash', 'stale.png'), stale, stale)
+    const old = new Date(Date.now() - 10 * 60000)
+    for (const f of ['live.png', 'undo.png', 'orphan.png', 'orphan2.png']) await utimes(join(store.filesDir, f), old, old)
+
+    await store.mutate('引用', draft => { draft.items = [{ id: 'i1', media: { src: 'media-desk/files/live.png' } }]; return draft })
+    // 删条目场景（验收 5）：i2 挂 undo.png，随即删掉——state 不再引用它，
+    // 但撤销栈两格快照（加图后的 after、删图前的 before）都留着 undo.png，必须豁免
+    await store.mutate('加图', draft => { draft.items.push({ id: 'i2', media: { src: 'media-desk/files/undo.png' } }); return draft })
+    await store.mutate('删图', draft => { draft.items = draft.items.filter(row => row.id !== 'i2'); return draft })
+
+    const stats = await storageStatsRoute(store)
+    assert.deepEqual(stats.used, { bytes: 6, count: 2 }, '在用 = state 引用 + 撤销栈豁免（live.png 4B + undo.png 2B）')
+    // 预期孤儿 = orphan.png(6B) + orphan2.png(1B)；fresh 未过 5 分钟窗口
+    assert.deepEqual(stats.orphan, { bytes: 7, count: 2 }, '孤儿 = orphan.png(6B) + orphan2.png(1B)，undo.png 豁免、fresh 未过期')
+
+    // storage/clean：孤儿挪回收站；撤销栈内的文件即便变成引用外也不许动（豁免保护撤销场景）
+    const cleaned = await storageCleanRoute(store)
+    assert.equal(cleaned.moved, 2)
+    assert.equal(cleaned.movedBytes, 7)
+    assert.equal(cleaned.purged, 1, 'stale.png 过期物理删除')
+    assert.equal(cleaned.used.bytes, 6, '清理后账目重算：live + undo 豁免仍在')
+    assert.equal(cleaned.trash.expired.count, 0, '过期项清完')
+    const after = (await readdir(join(store.filesDir))).filter(f => f !== '.trash').sort()
+    assert.deepEqual(after, ['fresh.png', 'live.png', 'undo.png'], 'fresh 未到期保留；live/undo 保留（undo 豁免生效）')
+    const trash = (await readdir(join(store.filesDir, '.trash'))).sort()
+    assert.deepEqual(trash, ['orphan.png', 'orphan2.png', 'tr.png'], '孤儿全部挪入 .trash（tr.png 原有未过期项保留）')
   })
 })

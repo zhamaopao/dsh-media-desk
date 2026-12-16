@@ -846,11 +846,15 @@ function Sheet({ item, live, layout, onDragging, commitLayout, liveLayout, setLi
     setHeroLineY(hero.offsetTop + hero.offsetHeight + GAP / 2 + bentoTop)
     setShotsRowBox({ top: art.offsetTop + bentoTop, height: art.offsetHeight })
   }, [effHero, effRatio, open, layout.chatWidth, item?.id])
-  // 拖拽中的 ratio 若超出动态上界（窗口变窄），钳回合法值（落盘值保持不动，只影响渲染）
+  // 窗口变窄时 ratio 超出动态上界：只钳渲染（liveLayout），落盘值保持不动——用户实测 BUG 教训（2026-12-16）：
+  // 原实现把钳制值 commitLayout 落盘，导致「缩小窗口再最大化，没动过文章卡片却变窄」——窄窗的临时钳制
+  // 污染了用户保存的布局。窗口恢复变宽（effRatio 低于上界）时清掉钳制残留，让渲染回落到落盘值。
   React.useEffect(() => {
-    if (ratioMax != null && effRatio > ratioMax) {
+    if (ratioMax == null) return
+    if (effRatio > ratioMax) {
       setLiveLayout(s => ({ ...(s ?? {}), articleRatio: ratioMax }))
-      commitLayout({ articleRatio: ratioMax })
+    } else if (liveLayout?.articleRatio != null && layout.articleRatio <= ratioMax) {
+      setLiveLayout(s => { const n = { ...s }; delete n.articleRatio; return n })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ratioMax])
@@ -1256,7 +1260,7 @@ const DONE_SUGGESTIONS = ['标题再短一点', '语气轻松一点', '开场再
 // 见 Studio/Sheet 内 chatMax/heroMax）——实测教训：对话栏没有动态 max 时能拖到把稿面挤垮
 const LAYOUT_LIMITS = {
   chatWidth: { min: 240, fallback: 320 },          // 对话栏最小宽；最大 = studio宽 − 稿面保底 580（动态）
-  heroHeight: { min: 120, fallback: 200 },         // hero 最小高；最大 = 稿面高 − 下排保底 350（动态）
+  heroHeight: { min: 102, fallback: 200 },        // hero 最小高（2026-12-16 用户拍板缩 15%：120→102）；最大 = 稿面高 − 下排保底 350（动态）
   articleRatio: { min: 30, fallback: 51 },         // 文章列最小占比 30%；分镜列最小占比挤住上限（≤70）
 }
 const clampLayoutValue = (kind, v) => {

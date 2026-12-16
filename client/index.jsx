@@ -9,6 +9,7 @@ import { StyleView } from './style.jsx'
 import { ScheduleView } from './schedule.jsx'
 import { ModelButton, ModelPicker } from './modelpick.jsx'
 import { SettingsDialog } from './settings.jsx'
+import { StorageDialog } from './storage.jsx'
 import { Studio } from './studio.jsx'
 import css from './styles.css'
 import { lang, subscribeLang, t, useLang } from './i18n.js'
@@ -178,6 +179,7 @@ function Desk() {
           {canUndo ? <IconButton icon="undo" label={t('撤销上一步')} onClick={undo} /> : null}
           {ready ? <ModelButton /> : null}
           {ready ? <UpdateBadge /> : null}
+          {ready ? <IconButton icon="trash" label={t('清理存储')} onClick={() => setDesk({ storageOpen: true })} /> : null}
           <IconButton icon="gear" label={t('设置')} onClick={() => setDesk({ settingsOpen: true })} />
           {showDock ? null : <button type="button" className="md-open-dock" onClick={() => setDesk({ dockOpen: true })}><Icon name="chat" size={15} />{t('助手')}</button>}
         </header>
@@ -192,6 +194,7 @@ function Desk() {
       {ready ? <CaptureDialog /> : null}
       <FormDialog />
       {ready ? <SettingsDialog /> : null}
+      {ready ? <StorageDialog /> : null}
       {ready ? <ModelPicker /> : null}
       <Toast />
     </div>

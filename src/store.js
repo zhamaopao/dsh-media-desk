@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { buildSeed, migrateState } from './seed.js'
+import { collectUndoRefs } from './storage.js'
 
 const MAX_UNDO = 30
 
@@ -143,5 +144,14 @@ export class Store {
       await this.persist()
       return entry.label
     })
+  }
+
+  /**
+   * 撤销栈快照里引用的媒体文件名：撤销能找回的文件都算「活」，
+   * 否则删条目 → 清理 → 撤销就破图了。存储清理的孤儿判定用。
+   * @returns {Set<string>} 文件名集合（相对 files/）。
+   */
+  getUndoRefs() {
+    return collectUndoRefs(this.undo)
   }
 }

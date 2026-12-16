@@ -9,7 +9,7 @@ let snapshot = {
   // library：素材库弹窗开合（T05 容器化）——{ mode:'snapshots', itemId } 主灵感合并快照（默认/兼容无 mode）；{ mode:'pick-media', itemId, onPick } 全库选图；null 关闭
   state: null, model: null, modelOk: null, modelError: null, canUndo: false, error: null,
   view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: true, studioDock: false, chatQuote: null, query: '', kindFilter: 'all', related: null,
-  live: {}, settings: null, settingsOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null, library: null,
+  live: {}, settings: null, settingsOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null, library: null, storageOpen: null,
 }
 const listeners = new Set()
 
@@ -393,5 +393,20 @@ export async function exportSkills() {
 
 export function fetchInsights() {
   return request('insights')
+}
+
+// T09 存储清理：GET storage/stats → {used:{bytes,count}, orphan:{bytes,count}, trash:{bytes,count,expired:{bytes,count}}}；
+// POST storage/clean → {moved, movedBytes, purged, purgedBytes, used, trash}。文件操作不走 ops（不走 store.mutate）。
+export function fetchStorageStats() {
+  return request('storage/stats')
+}
+
+export async function cleanStorage() {
+  return request('storage/clean', {})
+}
+
+// T09 清空回收站：POST storage/empty-trash → {purged, purgedBytes, used, trash}。物理删除，前端有二次确认。
+export function emptyTrash() {
+  return request('storage/empty-trash', {})
 }
 

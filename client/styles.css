@@ -344,21 +344,21 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 .md-tile-foot { position: absolute; right: 14px; bottom: 10px; color: var(--ink3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 
 /* 主视觉：整块渐变底 */
-.md-tile-hero { grid-area: hero; flex-direction: row; align-items: stretch; gap: 20px; min-height: 120px; padding: 22px 24px; overflow: hidden; background:
+.md-tile-hero { grid-area: hero; flex-direction: row; align-items: stretch; gap: 20px; min-height: 102px; padding: 14px 24px; overflow: hidden; background:
   radial-gradient(55% 120% at 82% 8%, color-mix(in srgb, #c9b6f2 40%, transparent), transparent 70%),
   radial-gradient(45% 110% at 100% 92%, color-mix(in srgb, #f7b899 42%, transparent), transparent 72%),
   radial-gradient(50% 130% at 48% 118%, color-mix(in srgb, #a9cdf5 34%, transparent), transparent 70%),
   var(--card); }
 .md-tile-hero.is-running { background-size: 130% 130%; animation: md-rise .6s var(--ease) both, md-wash 7s ease-in-out infinite alternate; }
 @keyframes md-wash { from { background-position: 0% 0%; } to { background-position: 100% 60%; } }
-.md-hero-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; padding-top: 18px; }
+.md-hero-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; padding-top: 10px; }
 .md-root .md-hero-title { display: block; width: 100%; padding: 0; border: 0; outline: 0; background: none; resize: none; overflow: hidden; color: var(--ink); font-size: clamp(25px, 4.4cqw, 42px); line-height: 1.26; font-weight: 300; letter-spacing: -.015em; }
 .md-root .md-hero-title.is-idle { color: var(--ink2); }
-.md-hero-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; min-height: 20px; margin-top: 12px; color: var(--ink2); font-size: 12.5px; line-height: 20px; }
+.md-hero-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; min-height: 20px; margin-top: 8px; color: var(--ink2); font-size: 12.5px; line-height: 20px; }
 .md-hero-stat { display: inline-flex; align-items: center; gap: 4px; animation: md-fade .5s both; }
 .md-hero-stat svg { color: var(--ink3); }
 .md-hero-stat b { font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
-.md-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; animation: md-rise .5s var(--ease) both; }
+.md-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; animation: md-rise .5s var(--ease) both; }
 .md-pill { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 999px; corner-shape: round; background: color-mix(in srgb, var(--card) 70%, transparent); box-shadow: inset 0 0 0 .5px var(--line-strong); color: var(--ink); font-size: 13px; white-space: nowrap; text-decoration: none; backdrop-filter: blur(12px); transition: background .15s, transform .25s var(--ease); }
 .md-root .md-pill:hover { background: var(--card); }
 .md-root .md-pill:active { transform: scale(.97); }
@@ -369,8 +369,10 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 .md-tile-hero:hover .md-hero-corner, .md-hero-corner:focus-within { opacity: 1; }
 .md-hero-corner .md-icon-btn { width: 28px; height: 28px; border-radius: var(--r-sm); }
 
+.md-tile-hero .md-pill { height: 30px; }
+
 /* 封面和配图的拼贴 */
-.md-collage { flex: none; position: relative; align-self: center; width: min(44%, 400px); aspect-ratio: 16 / 9.4; margin: 6px 4px 0 0; }
+.md-collage { flex: none; position: relative; align-self: center; width: min(40%, 380px); aspect-ratio: 16 / 9.4; margin: 6px 4px 0 0; }
 .md-collage > div { position: absolute; padding: 4px; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 .5px var(--line), 0 10px 26px -10px rgb(0 0 0 / .28); transition: transform .5s cubic-bezier(.2, 1.3, .4, 1); }
 .md-collage > div:hover { z-index: 3; transform: rotate(0deg) scale(1.03); }
 .md-collage .md-plate { border-radius: 10px; }
@@ -1106,3 +1108,27 @@ body[data-ds-dark-theme] { --at-ref: #7aaaff; }   /* 宿主手动切暗色时跟
 .md-collect-stats span { font-size: 12px; color: var(--ink2); }
 .md-collect-stats b { color: var(--ink); font-weight: 600; }
 .is-updated-note { color: var(--ink3); font-size: 11.5px; line-height: 16px; }
+
+/* —— T09 存储清理 —— */
+.md-storage-rows { display: flex; flex-direction: column; margin-bottom: 14px; }
+.md-storage-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.md-storage-row:last-child { border-bottom: 0; }
+.md-storage-row .k { color: var(--ink2); }
+.md-storage-row .k small { display: block; color: var(--ink4); font-size: 11.5px; margin-top: 2px; }
+.md-storage-row .v { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-storage-row .v.recyclable { color: var(--accent); }
+.md-storage-done { display: flex; align-items: flex-start; gap: 6px; padding: 9px 11px; border-radius: var(--r-sm); background: color-mix(in srgb, #2fa36c 12%, transparent); color: var(--ink); font-size: 12.5px; line-height: 18px; margin-bottom: 10px; }
+.md-storage-done svg { flex: none; margin-top: 2.5px; }
+.md-storage-note { color: var(--ink3); font-size: 11.5px; line-height: 17px; margin: 10px 0 12px; }
+.md-storage-note.is-error { color: #d13c35; }
+.md-storage-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -6px 0 12px; }
+.md-storage-error .md-storage-note { margin: 0; flex: 1; }
+@media (prefers-color-scheme: dark) { .md-storage-done { background: color-mix(in srgb, #3dbf82 14%, transparent); } }
+body[data-ds-dark-theme] .md-storage-done { background: color-mix(in srgb, #3dbf82 14%, transparent); }
+/* 清空回收站（拍板补充）：回收站数值列改纵向右对齐，数值正下方放 24×20 图标钮（trash.count===0 不渲染） */
+.md-v-col { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.md-empty-trash { width: 24px; height: 20px; padding: 0; border: 0; background: none; color: var(--ink4); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; }
+.md-empty-trash:hover { color: var(--dsw-alias-danger, #c0392b); background: color-mix(in srgb, var(--dsw-alias-danger, #c0392b) 10%, transparent); }
+/* 清空回收站确认弹窗（照原型场景⑥） */
+.md-confirm-lead { font-size: 13px; line-height: 20px; margin: 0 0 4px; color: var(--ink); }
+.md-confirm-lead b { font-weight: 600; }

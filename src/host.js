@@ -15,6 +15,7 @@ import { createMonidRunner, fetchAccount, fetchNote, findUrl, importPosts, monid
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
+import { cleanUp, collectRefs, emptyTrash, purgeExpiredTrash, scanOrphans, scanTrash } from './storage.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
 import { dshHome, Store } from './store.js'
 import { currentLang, platformName, tr, withLang } from './i18n.js'
@@ -337,6 +338,62 @@ async function refreshAccount(store, body) {
   })
 }
 
+/** 撤销能找回的文件也算「活」：state 引用 ∪ 撤销栈快照引用。 */
+async function liveRefs(store) {
+  const state = await store.read()
+  // getUndoRefs 已返回 Set；collectUndoRefs 只吃 {before,after}[]，别在这里二次套用
+  return new Set([...collectRefs(state), ...(store.getUndoRefs?.() ?? [])])
+}
+
+/**
+ * GET storage/stats：三行账目——在用（live 里真实存在于 files/ 的）/ 孤儿 / 回收站（含过期子集）。
+ * @param {import('./store.js').Store} store
+ */
+export async function storageStatsRoute(store) {
+  const now = new Date()
+  const live = await liveRefs(store)
+  const orphans = await scanOrphans(store.filesDir, live, now)
+  const used = { bytes: 0, count: 0 }
+  const orphan = { bytes: 0, count: 0 }
+  for (const row of orphans) {
+    orphan.bytes += row.size
+    orphan.count += 1
+  }
+  for (const name of live) {
+    try {
+      const info = await stat(join(store.filesDir, name))
+      used.bytes += info.size
+      used.count += 1
+    } catch { /* 引用还在、文件已被手工删掉：不往在用账目里算 */ }
+  }
+  return { used, orphan, trash: await scanTrash(store.filesDir, now) }
+}
+
+/**
+ * POST storage/clean：孤儿挪回收站 + 清回收站过期项，然后按清理后的磁盘重算账目。
+ * 文件操作不走 store.mutate：state 没变，没有可撤销的一步。
+ * @param {import('./store.js').Store} store
+ */
+export async function storageCleanRoute(store) {
+  const now = new Date()
+  const live = await liveRefs(store)
+  const orphans = await scanOrphans(store.filesDir, live, now)
+  const cleaned = await cleanUp(store.filesDir, orphans, now)
+  const { used, trash } = await storageStatsRoute(store)
+  return { ...cleaned, used, trash }
+}
+
+/**
+ * POST storage/empty-trash：清空回收站（物理删除 .trash 全部文件，无视 30 天）。
+ * 前端有二次确认弹窗；按清理后的磁盘重算账目（回收站归零）。
+ * @param {import('./store.js').Store} store
+ */
+export async function storageEmptyTrashRoute(store) {
+  const purged = await emptyTrash(store.filesDir)
+  const { used, trash } = await storageStatsRoute(store)
+  return { ...purged, used, trash }
+}
+
 async function handleUpload(req, store, res) {
   const type = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase()
   const ext = UPLOAD_EXT[type]
@@ -396,6 +453,7 @@ async function route(ctx, store, desk, req, res) {
     }
     if (path === 'insights') return json(res, 200, computeInsights(await store.read()))
     if (path === 'monid/status') return json(res, 200, await monidStatus(desk.monid))
+    if (path === 'storage/stats') return json(res, 200, await storageStatsRoute(store))
     if (path === 'version') return json(res, 200, await desk.versionCheck.read())
     return json(res, 404, { error: tr('接口不存在') })
   }
@@ -470,6 +528,8 @@ async function route(ctx, store, desk, req, res) {
     case 'style/extract': return json(res, 200, await extractStyle(ctx, store, body))
     case 'monid/import': return json(res, 200, await importAccountRoute(ctx, store, desk, body))
     case 'publish-collect': return json(res, 200, await publishCollectRoute(ctx, store, desk, body))
+    case 'storage/clean': return json(res, 200, await storageCleanRoute(store))
+    case 'storage/empty-trash': return json(res, 200, await storageEmptyTrashRoute(store))
     case 'settings': {
       const before = modelInfo(ctx)
       const updated = await desk.settings.update(body)
@@ -577,6 +637,8 @@ export default {
     const desk = { settings, producer, monid, versionCheck: createVersionCheck() }
     // 启动时恢复用户在工作台里选过的助手模型
     settings.read().then(saved => setAssistantModel(saved.assistant)).catch(() => {})
+    // 启动自动清回收站过期项（只清 .trash，不碰孤儿）；静默失败不挡启动
+    purgeExpiredTrash(store.filesDir, new Date()).catch(() => {})
     ctx.effect(() => ctx.webServer.register({
       kind: 'prefix',
       path: '/media-desk',
