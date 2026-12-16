@@ -6,12 +6,12 @@ import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assistantModelOverride, callModel, chatPrompts, defaultSelection, extractJson, modelInfo, modelStatus, setAssistantModel } from './ai.js'
 import { defaultExportDir, resolveExportDir, saveProduction } from './export.js'
-import { harvest, harvestText } from './harvest.js'
+import { assertPublicUrl, harvest, harvestText } from './harvest.js'
 import { generateImage } from './images.js'
 import { generateToolImage, imageTool } from './image-tool.js'
 import { localIntent } from './intents.js'
 import { computeInsights, exportSkill, proposeRules } from './learn.js'
-import { createMonidRunner, fetchAccount, importPosts, monidStatus, postsToMaterial, resolveAccount, saveCovers } from './monid.js'
+import { createMonidRunner, fetchAccount, fetchNote, findUrl, importPosts, monidStatus, postsToMaterial, resolveAccount, saveCover, saveCovers } from './monid.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
@@ -242,6 +242,71 @@ async function importAccountRoute(ctx, store, desk, body) {
   }
 }
 
+/**
+ * 发布采集：贴一条已发布作品的链接，Monid 读取发布数据回填条目和复盘。
+ * 钱花在 Monid 上，所以先把数据都拿稳了再一步写入；中途任何失败都是零写入。
+ * @param {{fetchNote?: Function, saveCover?: Function}} [deps] - 测试时替换。
+ */
+export async function publishCollectRoute(ctx, store, desk, body, deps = {}) {
+  const fetchNoteImpl = deps.fetchNote ?? fetchNote
+  const saveCoverImpl = deps.saveCover ?? saveCover
+  if (desk.collecting) throw Object.assign(new Error(tr('上一个采集还在进行，等它结束再试')), { status: 409 })
+  desk.collecting = true
+  try {
+    const raw = String(body.url || '').trim()
+    const state = await store.read()
+    const item = state.items.find(row => row.id === body.itemId)
+    if (!item) throw Object.assign(new Error(tr('没找到这条内容')), { status: 404 })
+    const link = findUrl(raw) ?? raw
+    if (!link) throw Object.assign(new Error(tr('没在内容里找到链接')), { status: 400 })
+    // 平台白名单：只认已经接上的域名，短链域名也算
+    let url
+    try {
+      url = new URL(link)
+    } catch {
+      throw Object.assign(new Error(tr('没在内容里找到链接')), { status: 400 })
+    }
+    const host = url.hostname.toLowerCase()
+    const isXhs = ['xiaohongshu.com', 'xhslink.com', 'xhslink.cn'].some(name => host === name || host.endsWith(`.${name}`))
+    // SSRF 先于平台白名单：内网地址无论伪装成什么平台都拒绝
+    try {
+      await assertPublicUrl(link)
+    } catch {
+      throw Object.assign(new Error(tr('链接安全检查未通过')), { status: 400 })
+    }
+    if (!isXhs) throw Object.assign(new Error(tr('这个平台的按作品采集还没接，先支持小红书')), { status: 400 })
+    const platform = '小红书'
+    const note = await fetchNoteImpl(platform, link, desk.monid)
+    const now = new Date().toISOString()
+    // 封面只在条目还没有图时回填；落盘失败不阻断采集
+    const needCover = !item.media && Boolean(note.coverUrl)
+    const media = needCover ? await saveCoverImpl(note.coverUrl, store.filesDir) : null
+    const mergedTags = [...new Set([...(item.tags ?? []), ...note.tags])]
+    const tagsChanged = mergedTags.length !== (item.tags ?? []).length
+    const metricDate = item.publishedAt || now
+    const numbers = { likes: note.likeCount ?? undefined, comments: note.commentCount ?? undefined, shares: note.shareCount ?? undefined, saves: note.collectCount ?? undefined }
+    const ops = [
+      { op: 'update_item', id: item.id, url: note.canonicalUrl, platform, ...(needCover && media ? { media: { src: media } } : {}), ...(tagsChanged ? { tags: mergedTags } : {}) },
+      { op: 'set_status', id: item.id, status: 'published' },
+      // views 明确记「无」：小红书公开接口拿不到播放量，null = 删键不造数（add_metric 约定）
+      { op: 'add_metric', itemId: item.id, platform, date: metricDate, views: null, ...numbers },
+    ]
+    const label = tr('采集发布数据：{t}', { t: note.title.slice(0, 18) })
+    const added = await store.mutate(label, (draft) => {
+      const { receipts, errors } = applyOps(draft, ops)
+      receipts.push({
+        text: tr('采集《{title}》发布数据：{likes} 赞 · {comments} 评 · {saves} 藏，花费 ${cost}',
+          { title: note.title, likes: note.likeCount ?? 0, comments: note.commentCount ?? 0, saves: note.collectCount ?? 0, cost: note.cost }),
+        engine: 'monid',
+      })
+      return { receipts, errors, state: draft }
+    })
+    return { state: added.state, title: note.title, likes: note.likeCount, comments: note.commentCount, saves: note.collectCount, shares: note.shareCount, cost: note.cost, added: added.receipts.length }
+  } finally {
+    desk.collecting = false
+  }
+}
+
 async function addFromUrl(ctx, store, body) {
   const url = String(body.url || '').trim()
   const info = await harvest(url)
@@ -404,6 +469,7 @@ async function route(ctx, store, desk, req, res) {
     }
     case 'style/extract': return json(res, 200, await extractStyle(ctx, store, body))
     case 'monid/import': return json(res, 200, await importAccountRoute(ctx, store, desk, body))
+    case 'publish-collect': return json(res, 200, await publishCollectRoute(ctx, store, desk, body))
     case 'settings': {
       const before = modelInfo(ctx)
       const updated = await desk.settings.update(body)

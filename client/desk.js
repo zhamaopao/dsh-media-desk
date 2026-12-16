@@ -355,6 +355,32 @@ export async function learnSkills() {
   }
 }
 
+// T08 发布采集：POST publish-collect；响应 {state, title, likes, comments, saves, shares, cost, added}
+// likes 等可能为 null（该平台拿不到，不造数）；错误由 request 统一 throw（host 给中文文案，report 弹红字）
+export async function publishCollect({ itemId, url }) {
+  try {
+    const data = await request('publish-collect', { itemId, url })
+    // host 原子 mutate 后回传全量 state；防御：state 缺失时不覆盖本地镜像（只出 toast）
+    setDesk({ ...(data.state ? { state: data.state } : {}), canUndo: true })
+    const spent = data.cost ? t('，花费 ${cost}', { cost: data.cost.toFixed(3) }) : ''
+    // null 表示该平台读不到这项（如小红书播放量）——组句时跳过，全 null 只报标题
+    const nums = { likes: data.likes, comments: data.comments, saves: data.saves }
+    const any = Object.values(nums).some(n => Number.isFinite(n))
+    const stats = any
+      ? [
+        Number.isFinite(nums.likes) ? t('{n} 赞', { n: nums.likes }) : null,
+        Number.isFinite(nums.comments) ? t('{n} 评', { n: nums.comments }) : null,
+        Number.isFinite(nums.saves) ? t('{n} 藏', { n: nums.saves }) : null,
+      ].filter(Boolean).join(' · ')
+      : ''
+    toast(stats ? t('已采集《{title}》发布数据：{stats}{spent}', { title: data.title, stats, spent }) : t('已采集《{title}》{spent}', { title: data.title, spent }))
+    return data
+  } catch (err) {
+    report(err)
+    return null
+  }
+}
+
 export async function exportSkills() {
   try {
     const data = await request('skills/export', {})

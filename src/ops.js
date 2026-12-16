@@ -356,6 +356,8 @@ const handlers = {
   add_metric(state, op) {
     const metric = { id: newId('m'), date: new Date().toISOString(), views: 0, likes: 0, comments: 0, shares: 0, saves: 0, ...pick(METRIC_FIELDS, op) }
     if (!metric.platform) throw new Error(tr('数据需要平台'))
+    // views 传 null 表示「真的没有播放量数据」（发布采集拿不到播放）——删掉键而不是落成 0 造数
+    if (op.views === null) delete metric.views
     state.metrics.push(metric)
     return { text: tr('记录 {platform} 数据 {views} 阅读', { platform: platformName(metric.platform), views: metric.views }) }
   },

@@ -38,7 +38,8 @@ function CopyLine({ value, label }) {
   )
 }
 
-function SetupGuide({ status, checking, onCheck }) {
+/** 三步引导（T08 起导出复用）：导入账号弹窗与采集弹窗共用，内部逻辑不动。 */
+export function SetupGuide({ status, checking, onCheck }) {
   return (
     <div className="md-setup">
       <p className="md-setup-lead">{t('小红书、抖音、B 站、TikTok、Instagram 和 X 的数据要通过 Monid 读取。它是第三方数据服务，按次收费，一个账号大约几分钱。')}</p>

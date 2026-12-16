@@ -1,10 +1,11 @@
 // 点开灵感后的工作区：左边对话，右边是一张稿面。稿面的格子一开始就排好，同时开工，一点点长满。
 import React from 'react'
 import { ChatPanel } from './chat.jsx'
+import { SetupGuide } from './connect.jsx'
 import { downloadCover } from './cover.js'
 import { Media } from './card.jsx'
-import { cancelProduce, closeItem, dispatchOps, regenAsset, report, revealSaved, runProduce, saveLayout, saveProduced, setDesk, toast, undo, uploadFile, useDesk, watchProduction } from './desk.js'
-import { plural, t } from './i18n.js'
+import { cancelProduce, closeItem, dispatchOps, monidStatus, publishCollect, regenAsset, report, revealSaved, runProduce, saveLayout, saveProduced, setDesk, toast, undo, uploadFile, useDesk, watchProduction } from './desk.js'
+import { plural, t, useLang } from './i18n.js'
 import { Dialog, Icon, IconButton } from './ui.jsx'
 
 import { KIND_LABEL, SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, relativeDay, renderMarkdown, renderXhsArticle, styleIcon, textLength, toLocalInput } from './util.js'
@@ -425,6 +426,8 @@ function HeroTile({ item, live, onView, onDeleteAsk, style, heroRef, onPreview }
         {production?.savedAt ? <IconButton icon="folder" label={t('打开保存的文件夹')} onClick={() => revealSaved(item.id)} /> : null}
         {done ? <IconButton icon="refresh" label={t('重新成稿')} onClick={again} /> : null}
         {done && chosenFormat === 'article' ? <IconButton icon="eye" label={t('预览')} onClick={onPreview} /> : null}
+        {/* T08 发布采集（用户拍板 2026-12-16：从 hero 钮区移到标题栏右上角，预览钮后面，统一 link 图标；已有 url 是「更新数据」语义） */}
+        {done ? <IconButton icon="link" label={item.url ? t('更新数据') : t('采集发布数据')} onClick={() => setDesk({ collectDialog: item.id })} /> : null}
         <IconButton icon="gear" label={t('设置')} onClick={() => setDesk({ settingsOpen: true })} />
         <IconButton icon="trash" label={t('删除这条灵感')} onClick={() => {
           // 会连带丢失已合并快照时先确认（与素材库移除确认同款交互）；普通条目保持无确认直删
@@ -1142,6 +1145,110 @@ function MediaPickerDialog() {
   )
 }
 
+// ===== T08 发布采集 =====
+// 花费是按 Monid 目录价估的，实际花费以采集结果为准。一期只接小红书（host 端白名单同款正则）。
+function detectNote(text) {
+  const value = String(text ?? '')
+  if (/xiaohongshu\.com|xhslink/i.test(value)) return { platform: '小红书', estimate: '$0.006' }
+  return null
+}
+
+/** 采集表单（Monid ready 态）：贴作品链接 → publishCollect。条目已有 url 时是「更新数据」语义（预填 + 趋势点说明 + 回顾条）。 */
+function CollectForm({ item, status, onClose }) {
+  const metrics = useDesk(s => s.state.metrics ?? [])
+  const [text, setText] = React.useState(item.url ?? '')
+  const [busy, setBusy] = React.useState(false)
+  const found = detectNote(text)
+  // 上次采集回顾条：该条目 metrics 里 date 最新的一行（首采没有就不显示）
+  const last = React.useMemo(() => metrics.filter(m => m.itemId === item.id)
+    .slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).pop(), [metrics, item.id])
+  const stat = value => (Number.isFinite(value) ? value : '—')
+  const submit = async (event) => {
+    event.preventDefault()
+    setBusy(true)
+    const ok = await publishCollect({ itemId: item.id, url: text })
+    setBusy(false)
+    if (ok) onClose()
+  }
+  return (
+    <form className="md-form" onSubmit={submit}>
+      {last ? (
+        <div className="md-collect-hint">
+          <span>📊 {t('上次采集（{date}）：', { date: fmtDate(last.date) })}
+            <span className="md-collect-stats">
+              <span>👍 <b>{stat(last.likes)}</b>{t('赞')}</span>
+              <span>⭐ <b>{stat(last.saves)}</b>{t('藏')}</span>
+              <span>💬 <b>{stat(last.comments)}</b>{t('评')}</span>
+              <span>🔁 <b>{stat(last.shares)}</b>{t('分享')}</span>
+            </span>
+          </span>
+        </div>
+      ) : null}
+      <label className="md-field">
+        <span>{item.url ? t('作品链接') : t('已发布作品的链接')}</span>
+        <textarea rows={item.url ? 2 : 3} required value={text} onChange={e => setText(e.target.value)}
+          placeholder={item.url ? undefined : t('小红书 App 分享出来的文字也可以，会自动提取链接')} />
+        <small className={item.url ? 'is-updated-note' : undefined}>{item.url
+          ? t('重新采集会追加一条数据记录（趋势点），不会覆盖历史；发布时间保留首次记录。')
+          : t('会读取这篇笔记的公开内容与互动数据（赞/藏/评/分享），回填到这条内容并标记为已发布。只能读到公开数据。')}</small>
+      </label>
+      {found ? (
+        <div className="md-collect-hint">🔍 {t('已识别：')}<b>{t(found.platform)}</b> · {t('单次采集约')} <b>{found.estimate}</b>{t('，从 Monid 余额扣除')}</div>
+      ) : null}
+      <p className="md-setup-foot">{t('链接会发给 Monid 和它的数据服务商。后台才有的数据（如小红书的播放量）读不到。')}</p>
+      <div className="md-form-foot">
+        <span className="md-monid-balance">{status.balance ? t('Monid 余额 ${value}', { value: status.balance.value.toFixed(2) }) : t('Monid 已连接')}</span>
+        <span style={{ flex: 1 }} />
+        <button type="button" className="md-btn" onClick={onClose} disabled={busy}>{t('取消')}</button>
+        <button type="submit" className="md-btn is-primary" disabled={busy}>
+          {busy ? <span className="md-shimmer">{t('正在采集…')}</span>
+            : item.url ? (found ? t('更新数据（约 {estimate}）', { estimate: found.estimate }) : t('更新数据'))
+              : found ? t('采集{platform}数据（约 {estimate}）', { platform: t(found.platform), estimate: found.estimate }) : t('采集')}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+/** 采集弹窗（T08）：三态照 ConnectDialog——检查 shimmer → SetupGuide 复用 → 就绪表单。
+ *  开关走 desk 快照 collectDialog（itemId），采集请求在 desk.js，弹窗可中途关掉，完成后全局 toast 回执。 */
+function CollectDialogHost() {
+  const openId = useDesk(s => s.collectDialog)
+  if (!openId) return null
+  return <CollectDialog itemId={openId} onClose={() => setDesk({ collectDialog: null })} />
+}
+
+function CollectDialog({ itemId, onClose }) {
+  useLang()
+  const item = useDesk(s => s.state?.items.find(i => i.id === itemId))
+  const [status, setStatus] = React.useState(null)
+  const [checking, setChecking] = React.useState(true)
+  const check = React.useCallback(async () => {
+    setChecking(true)
+    const next = await monidStatus()
+    setStatus(next)
+    setChecking(false)
+  }, [])
+  React.useEffect(() => {
+    let alive = true
+    monidStatus().then((next) => {
+      if (!alive) return
+      setStatus(next)
+      setChecking(false)
+    })
+    return () => { alive = false }
+  }, [])
+  if (!item) return null
+  const ready = status?.state === 'ready'
+  return (
+    <Dialog title={ready ? (item.url ? t('更新采集数据') : t('采集发布数据')) : t('连接 Monid')} onClose={onClose} width={500}>
+      {!status ? <p className="md-setup-lead md-shimmer">{t('正在检查 Monid…')}</p> : null}
+      {status && !ready ? <SetupGuide status={status} checking={checking} onCheck={check} /> : null}
+      {ready ? <CollectForm item={item} status={status} onClose={onClose} /> : null}
+    </Dialog>
+  )
+}
+
 const DONE_SUGGESTIONS = ['标题再短一点', '语气轻松一点', '开场再抓人一点', '封面大字更有冲击力']
 
 // ===== T02 自由布局：三条分隔线握把（设计见 features/T02-自由布局/DESIGN.md §2）=====
@@ -1333,6 +1440,7 @@ export function Studio() {
       {xhsPreview ? <XhsPreviewDialog item={xhsPreview} onClose={() => setXhsPreview(null)} /> : null}
       <MaterialLibrary />
       <MediaPickerDialog />
+      <CollectDialogHost />
     </div>
   )
 }

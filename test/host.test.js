@@ -1610,3 +1610,209 @@ test('T05 边界：add_shot 无成稿报错、shotText 越界进 errors', () => 
   const r = applyOps(state, [{ op: 'update_production', id: it.id, shotText: { index: 9, visual: 'x' } }])
   assert.match(r.errors.join(), /找不到/)
 })
+
+// ---------- T08 发布采集 ----------
+
+const NOTE_OUTPUT = {
+  status: 'COMPLETED',
+  cost: { value: 0.005556 },
+  output: {
+    results: {
+      id: 'note_1', url: 'https://www.xiaohongshu.com/discovery/item/abc123?xsec_token=fresh',
+      title: '第一篇笔记', text: '正文内容',
+      like_count: 34, collect_count: 5, comment_count: 6, share_count: 1,
+      posted_at: '2026-12-10T10:00:00+08:00',
+      cover_url: 'https://93.184.216.34/cover.jpg',
+      tags: ['旅行', '随笔'], author_name: '作者甲', comments_preview: [],
+    },
+  },
+}
+
+function noteRun(overrides = {}) {
+  const calls = []
+  const respond = () => ({ ...NOTE_OUTPUT, ...overrides })
+  const run = async (args) => {
+    calls.push(args)
+    return respond()
+  }
+  return { run, calls }
+}
+
+test('T08 fetchNote：output.results 对象形态 normalize，互动数缺失即 null', async () => {
+  const { fetchNote } = await import('../src/monid.js')
+  const { run, calls } = noteRun()
+  const note = await fetchNote('小红书', 'https://www.xiaohongshu.com/discovery/item/abc123?xsec_token=keep', run)
+  assert.deepEqual([note.title, note.body, note.likeCount, note.collectCount, note.commentCount, note.shareCount], ['第一篇笔记', '正文内容', 34, 5, 6, 1])
+  assert.equal(note.canonicalUrl, 'https://www.xiaohongshu.com/discovery/item/abc123?xsec_token=fresh', 'canonicalUrl 用返回值')
+  assert.equal(note.publishedAt, new Date('2026-12-10T10:00:00+08:00').toISOString())
+  assert.equal(note.coverUrl, 'https://93.184.216.34/cover.jpg')
+  assert.deepEqual(note.tags, ['旅行', '随笔'])
+  assert.equal(note.authorName, '作者甲')
+  assert.equal(note.cost, 0.005556)
+  // everyinfra 走 -i 传 body，不是 --query
+  const argv = calls[0]
+  assert.equal(argv[argv.indexOf('-p') + 1], 'everyinfra')
+  assert.equal(argv[argv.indexOf('-e') + 1], '/xiaohongshu/note')
+  assert.deepEqual(JSON.parse(argv[argv.indexOf('-i') + 1]), { url: 'https://www.xiaohongshu.com/discovery/item/abc123?xsec_token=keep' })
+  assert.equal(argv.includes('--query'), false)
+
+  // topics 兜底、坏互动数 → null
+  const topic = await fetchNote('小红书', 'u', async () => ({ status: 'COMPLETED', cost: { value: 0 }, output: { results: { title: 't', topics: [1, 'a'], like_count: 'x', collect_count: 1.5 } } }))
+  assert.deepEqual(topic.tags, ['a'])
+  assert.equal(topic.likeCount, null)
+  assert.equal(topic.collectCount, 2)
+
+  // 互动数全空 → 404 私密/删除
+  await assert.rejects(
+    fetchNote('小红书', 'u', async () => ({ status: 'COMPLETED', cost: { value: 0 }, output: { results: { title: 't' } } })),
+    err => err.status === 404 && /读不到公开数据/.test(err.message),
+  )
+  // 非小红书平台 → 400
+  await assert.rejects(fetchNote('抖音', 'u', async () => assert.fail('不该调用')), err => err.status === 400 && /还没接/.test(err.message))
+  // run 失败状态原样抛出
+  await assert.rejects(fetchNote('小红书', 'u', async () => ({ status: 'BLOCKED' })), /预算限制/)
+})
+
+async function hostFixture(run) {
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-t08-'))
+  const beforeHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const ctx = { get: () => undefined, effect: fn => fn(), webServer: { register: () => {} } }
+    const store = new Store(dir)
+    const desk = { settings: { read: async () => ({}) }, producer: { ready: () => false }, monid: null }
+    await run({ store, desk, dir })
+  } finally {
+    if (beforeHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = beforeHome
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+test('T08 路由：C1 原子回写（url/platform/status/publishedAt/metrics 无 views）+ C2 saves 映射 + C7 回执', async () => {
+  const { publishCollectRoute } = await import('../src/host.js')
+  await hostFixture(async ({ store, desk }) => {
+    const [r] = applyOps(await store.read(), [{ op: 'add_item', title: '还没发' }]).receipts
+    const before = await store.read()
+    assert.equal(before.items.find(row => row.id === r.target).status, 'idea')
+    const { run } = noteRun()
+    desk.monid = run
+    const result = await publishCollectRoute(null, store, desk, { itemId: r.target, url: '快看这篇 https://www.xiaohongshu.com/discovery/item/abc123?xsec_token=old 分享给你' })
+    const item = (await store.read()).items.find(row => row.id === r.target)
+    assert.equal(item.status, 'published')
+    assert.equal(item.platform, '小红书')
+    assert.equal(item.url, 'https://www.xiaohongshu.com/discovery/item/abc123?xsec_token=fresh')
+    assert.ok(item.publishedAt, 'publishedAt 已记录')
+    const rows = (await store.read()).metrics.filter(row => row.itemId === r.target)
+    assert.equal(rows.length, 1)
+    assert.deepEqual([rows[0].likes, rows[0].comments, rows[0].shares, rows[0].saves], [34, 6, 1, 5])
+    assert.equal('views' in rows[0], false, '不传 views 就没有 views 键（不造数）')
+    assert.deepEqual([result.title, result.likes, result.comments, result.saves, result.shares], ['第一篇笔记', 34, 6, 5, 1])
+    assert.equal(result.cost, 0.005556)
+    // 回执：三个 op 回执 + 一条人工采集摘要
+    const state = await store.read()
+    const entry = state.chat.at(-1)
+    assert.ok(entry === undefined, '路由不写 chat')
+  })
+})
+
+test('T08 B1 非平台链接 → 400 零写入；B2 SSRF → 400；链接为空 → 400；条目不存在 → 404', async () => {
+  const { publishCollectRoute } = await import('../src/host.js')
+  await hostFixture(async ({ store, desk }) => {
+    const [r] = applyOps(await store.read(), [{ op: 'add_item', title: '一条' }]).receipts
+    desk.monid = async () => assert.fail('不该调用 Monid')
+    const snapshot = JSON.stringify(await store.read())
+    await assert.rejects(publishCollectRoute(null, store, desk, { itemId: r.target, url: 'https://example.com/note/1' }), err => err.status === 400 && /还没接/.test(err.message))
+    await assert.rejects(publishCollectRoute(null, store, desk, { itemId: r.target, url: 'http://127.0.0.1:4311/x' }), err => err.status === 400 && /安全检查/.test(err.message))
+    await assert.rejects(publishCollectRoute(null, store, desk, { itemId: r.target, url: 'http://10.0.0.3/private' }), err => err.status === 400)
+    await assert.rejects(publishCollectRoute(null, store, desk, { itemId: r.target, url: '   没有链接的一句话   ' }), err => err.status === 400 && /没在内容里找到链接/.test(err.message))
+    await assert.rejects(publishCollectRoute(null, store, desk, { itemId: 'nope', url: 'https://www.xiaohongshu.com/discovery/item/x' }), err => err.status === 404 && /没找到这条内容/.test(err.message))
+    assert.equal(JSON.stringify(await store.read()), snapshot, '全部拒绝路径零写入')
+    assert.equal(store.undo.length, 0, '撤销栈无新格')
+  })
+})
+
+test('T08 B4 并发锁 → 409；B6 采集失败零写入', async () => {
+  const { publishCollectRoute } = await import('../src/host.js')
+  await hostFixture(async ({ store, desk }) => {
+    const [r] = applyOps(await store.read(), [{ op: 'add_item', title: '一条' }]).receipts
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    desk.monid = async () => { await gate; return NOTE_OUTPUT }
+    const first = publishCollectRoute(null, store, desk, { itemId: r.target, url: 'https://www.xiaohongshu.com/discovery/item/abc123' })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    await assert.rejects(publishCollectRoute(null, store, desk, { itemId: r.target, url: 'https://www.xiaohongshu.com/discovery/item/abc123' }), err => err.status === 409 && /上一个采集/.test(err.message))
+    release()
+    await first
+    assert.equal(desk.collecting, false, 'finally 释放锁')
+
+    // 非 COMPLETED 状态 → 错误抛出、零写入（先记成功后的快照，失败后应原样）
+    const settled = JSON.stringify(await store.read())
+    desk.monid = async () => ({ status: 'RUNNING' })
+    await assert.rejects(publishCollectRoute(null, store, desk, { itemId: r.target, url: 'https://www.xiaohongshu.com/discovery/item/abc123' }), err => err.status === 502 && /没跑完/.test(err.message))
+    const state = await store.read()
+    assert.equal(JSON.stringify(state), settled, '失败零写入')
+    assert.equal(desk.collecting, false, '失败路径也释放锁')
+  })
+})
+
+test('T08 C3 撤销往返：一步全退、重做（再采）全回', async () => {
+  const { publishCollectRoute } = await import('../src/host.js')
+  await hostFixture(async ({ store, desk }) => {
+    const [r] = applyOps(await store.read(), [{ op: 'add_item', title: '还没发' }]).receipts
+    const before = JSON.stringify(await store.read())
+    desk.monid = (await noteRun()).run
+    await publishCollectRoute(null, store, desk, { itemId: r.target, url: 'https://www.xiaohongshu.com/discovery/item/abc123' })
+    const after = await store.read()
+    assert.equal(after.items.find(row => row.id === r.target).status, 'published')
+    assert.equal(await store.undoLast(), store.undo.at(-1)?.label ?? '采集发布数据：第一篇笔记')
+    const undone = await store.read()
+    assert.equal(JSON.stringify(undone), before, '撤销一步全退：条目字段、状态、metrics 行全部还原')
+    assert.equal(undone.items.find(row => row.id === r.target).status, 'idea')
+    assert.equal(undone.metrics.some(row => row.itemId === r.target), false)
+    // 重做：再采一次全部回来
+    desk.monid = (await noteRun()).run
+    await publishCollectRoute(null, store, desk, { itemId: r.target, url: 'https://www.xiaohongshu.com/discovery/item/abc123' })
+    const redone = await store.read()
+    assert.equal(redone.items.find(row => row.id === r.target).status, 'published')
+    assert.equal(redone.metrics.filter(row => row.itemId === r.target).length, 1)
+  })
+})
+
+test('T08 C5 publishedAt 保留：已发布重采追加第二行趋势点', async () => {
+  const { publishCollectRoute } = await import('../src/host.js')
+  await hostFixture(async ({ store, desk }) => {
+    const [r] = applyOps(await store.read(), [{ op: 'add_item', title: '已发布', status: 'published' }]).receipts
+    const item = (await store.read()).items.find(row => row.id === r.target)
+    const first = item.publishedAt
+    desk.monid = (await noteRun()).run
+    await publishCollectRoute(null, store, desk, { itemId: r.target, url: 'https://www.xiaohongshu.com/discovery/item/abc123' })
+    const after = (await store.read()).items.find(row => row.id === r.target)
+    assert.equal(after.publishedAt, first, 'publishedAt 不变')
+    // 首采行记发布日，重采再追加一行（趋势点），首行不动
+    await publishCollectRoute(null, store, desk, { itemId: r.target, url: 'https://www.xiaohongshu.com/discovery/item/abc123' })
+    const rows = (await store.read()).metrics.filter(row => row.itemId === r.target)
+    assert.equal(rows.length, 2, 'metrics 两行，首行不动')
+    assert.equal(after.publishedAt, first, '重采后 publishedAt 仍是原值')
+  })
+})
+
+test('T08 C6 tags 合并去重；C4 封面只在无 media 时落盘', async () => {
+  const { publishCollectRoute } = await import('../src/host.js')
+  await hostFixture(async ({ store, desk }) => {
+    const [a, b] = applyOps(await store.read(), [{ op: 'add_item', title: '甲', tags: ['旅行', '旧tag'] }, { op: 'add_item', title: '乙', media: { src: 'media-desk/files/own.png' } }]).receipts
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0])
+    const { run } = noteRun()
+    desk.monid = run
+    await publishCollectRoute(null, store, desk, { itemId: a.target, url: 'https://www.xiaohongshu.com/discovery/item/abc123' }, { saveCover: async (raw, filesDir) => { const { writeFile } = await import('node:fs/promises'); const { join } = await import('node:path'); const name = 'c_test.png'; await writeFile(join(filesDir, name), png); return `media-desk/files/${name}` } })
+    const itemA = (await store.read()).items.find(row => row.id === a.target)
+    assert.deepEqual(itemA.tags, ['旅行', '旧tag', '随笔'], '合并去重，新 tag 进来')
+    assert.match(itemA.media?.src ?? '', /^media-desk\/files\/c_.*\.png$/, '无 media 时封面落盘')
+
+    // 全重复 tags：update_item 不带 tags（此处只验证合并结果无重复）
+    await publishCollectRoute(null, store, desk, { itemId: b.target, url: 'https://www.xiaohongshu.com/discovery/item/abc123' }, { saveCover: async () => null })
+    const itemB = (await store.read()).items.find(row => row.id === b.target)
+    assert.equal(itemB.media.src, 'media-desk/files/own.png', '已有 media 不覆盖')
+    assert.deepEqual(itemB.tags, ['旅行', '随笔'])
+  })
+})

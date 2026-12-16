@@ -122,6 +122,15 @@ export function parseAccountUrl(raw) {
   return null
 }
 
+// 按作品采集的端点。tikhub 族用 --query 传参；everyinfra 用 -i 传 body。
+const NOTES = {
+  小红书: {
+    provider: 'everyinfra',
+    endpoint: '/xiaohongshu/note',
+    input: url => ({ url }),
+  },
+}
+
 /** 粘贴的内容可能是短链，跟着跳转找到主页。只跟这几个平台的短链，每一跳都检查不是内网。 */
 export async function resolveAccount(text, fetchImpl = fetch) {
   const first = findUrl(text)
@@ -237,6 +246,36 @@ export function normalizePosts(platform, output) {
     url: `https://www.bilibili.com/video/${row.bvid}`, cover: httpsUrl(row.pic),
     views: count(row.play), likes: 0, comments: count(row.comment), saves: 0, shares: 0,
   }))
+}
+
+/**
+ * 按作品链接采集单条笔记的明细和发布数据。一期只接小红书，其他平台在 host 层拒绝。
+ * 链接里带的 xsec_token 原样透传；canonicalUrl 用返回值，不自己拼。
+ */
+export async function fetchNote(platform, url, run) {
+  const notes = NOTES[platform]
+  if (!notes) throw Object.assign(new Error(tr('{platform} 的按作品采集还没接，先支持小红书', { platform })), { status: 400 })
+  const { output, cost } = await runEndpoint(run, notes.provider, notes.endpoint, { input: notes.input(url) })
+  // 实测 everyinfra 返回：output.results 是单个对象（不是数组）
+  const raw = output?.results
+  // 互动数全空 = 笔记读不到公开数据（可能已删除或私密），明确报错不造数
+  const hasEngagement = ['like_count', 'collect_count', 'comment_count', 'share_count'].some(key => Number.isFinite(raw?.[key]))
+  if (!hasEngagement) throw Object.assign(new Error(tr('这篇笔记读不到公开数据，可能已删除或是私密笔记')), { status: 404 })
+  const countOf = value => (Number.isFinite(value) ? Math.round(value) : null)
+  return {
+    title: text(raw.title, 200) || tr('无标题'),
+    body: typeof raw.text === 'string' ? raw.text.slice(0, 40000) : '',
+    likeCount: countOf(raw.like_count),
+    collectCount: countOf(raw.collect_count),
+    commentCount: countOf(raw.comment_count),
+    shareCount: countOf(raw.share_count),
+    publishedAt: typeof raw.posted_at === 'string' && !Number.isNaN(Date.parse(raw.posted_at)) ? new Date(raw.posted_at).toISOString() : null,
+    coverUrl: httpsUrl(raw.cover_url),
+    tags: (Array.isArray(raw.tags) ? raw.tags : Array.isArray(raw.topics) ? raw.topics : []).filter(v => typeof v === 'string'),
+    canonicalUrl: httpsUrl(raw.url) ?? httpsUrl(url),
+    authorName: text(raw.author_name, 40),
+    cost,
+  }
 }
 
 export function normalizeProfile(platform, { profile, relation }) {
@@ -388,8 +427,12 @@ export async function monidStatus(run) {
   }
 }
 
-async function runEndpoint(run, endpoint, query) {
-  const data = await run(['run', '-p', 'tikhub', '-e', endpoint, '--query', JSON.stringify(query), '-w', String(RUN_WAIT_SECONDS), '-j'], RUN_WAIT_SECONDS + 30)
+async function runEndpoint(run, provider, endpoint, { query, input } = {}) {
+  const argv = ['run', '-p', provider, '-e', endpoint]
+  if (query !== undefined) argv.push('--query', JSON.stringify(query))
+  if (input !== undefined) argv.push('-i', JSON.stringify(input))
+  argv.push('-w', String(RUN_WAIT_SECONDS), '-j')
+  const data = await run(argv, RUN_WAIT_SECONDS + 30)
   if (data === null) throw Object.assign(new Error(tr('还没装好 Monid')), { status: 400 })
   if (data.error) {
     const authFailed = data.error.code === 'AUTH_FAILED'
@@ -409,11 +452,11 @@ export async function fetchAccount(account, run) {
   const extras = {}
   let cost = 0
   if (source.profileFirst) {
-    const first = await runEndpoint(run, source.calls.profile, source.query(account.id, 'profile'))
+    const first = await runEndpoint(run, 'tikhub', source.calls.profile, { query: source.query(account.id, 'profile') })
     extras.profile = first.output
     cost += first.cost
   }
-  const posts = await runEndpoint(run, source.calls.posts, source.query(account.id, 'posts', extras.profile))
+  const posts = await runEndpoint(run, 'tikhub', source.calls.posts, { query: source.query(account.id, 'posts', extras.profile) })
   cost += posts.cost
   const list = normalizePosts(account.platform, posts.output)
   if (!list.length) throw Object.assign(new Error(tr('没抓到内容，账号可能是私密的或者还没发过内容。')), { status: 404, cost })
@@ -422,7 +465,7 @@ export async function fetchAccount(account, run) {
     if (extras[kind]) continue
     if (!source.calls[kind]) continue
     try {
-      const result = await runEndpoint(run, source.calls[kind], source.query(account.id, kind))
+      const result = await runEndpoint(run, 'tikhub', source.calls[kind], { query: source.query(account.id, kind) })
       extras[kind] = result.output
       cost += result.cost
     } catch { /* 资料读不到也不影响内容 */ }
@@ -439,7 +482,7 @@ function sniffImage(buffer) {
 }
 
 /** 平台图片的地址会过期，封面要存到本地。失败时返回 null，内容照常导入。 */
-async function saveCover(raw, filesDir, fetchImpl) {
+export async function saveCover(raw, filesDir, fetchImpl = fetch) {
   try {
     let current = raw
     for (let hop = 0; hop < 3; hop += 1) {

@@ -80,6 +80,17 @@ export const EN = {
   未知状态: 'unknown status',
   '没抓到内容，账号可能是私密的或者还没发过内容。': 'No posts found. The account may be private or hasn\'t posted yet.',
 
+  // 发布采集
+  '上一个采集还在进行，等它结束再试': 'A collection is still running. Try again when it finishes.',
+  没找到这条内容: 'That item doesn\'t exist any more',
+  没在内容里找到链接: 'No link found in the text',
+  '这个平台的按作品采集还没接，先支持小红书': 'Collecting posts from this platform isn\'t supported yet. RedNote only for now.',
+  '{platform} 的按作品采集还没接，先支持小红书': 'Collecting posts from {platform} isn\'t supported yet. RedNote only for now.',
+  链接安全检查未通过: 'The link failed the safety check',
+  '这篇笔记读不到公开数据，可能已删除或是私密笔记': 'Can\'t read public data from this note. It may have been deleted or set private.',
+  '采集发布数据：{t}': 'Collect publish data: {t}',
+  '采集《{title}》发布数据：{likes} 赞 · {comments} 评 · {saves} 藏，花费 ${cost}': 'Collected "{title}": {likes} likes · {comments} comments · {saves} saves, cost ${cost}',
+
   // 收藏与账号档案
   '收藏《{title}》': 'Save "{title}"',
   更新账号档案: 'Update account profile',
@@ -147,12 +158,12 @@ export const EN = {
   '{date}的图片': 'Image from {date}',
   '记下灵感《{title}》': 'Saved idea "{title}"',
   '更新《{title}》': 'Updated "{title}"',
+  '《{title}》状态改为「{status}」': 'Moved "{title}" to {status}',
   '删除《{title}》': 'Deleted "{title}"',
   排期时间无效: 'Invalid schedule time',
   '把《{title}》排到 {when}': 'Scheduled "{title}" for {when}',
   '取消《{title}》的排期': 'Unscheduled "{title}"',
   状态无效: 'Invalid status',
-  '《{title}》状态改为「{status}」': 'Moved "{title}" to {status}',
   草稿内容无效: 'Invalid draft',
   '保存《{title}》的脚本': 'Saved the script for "{title}"',
   '保存《{title}》的文章': 'Saved the article for "{title}"',

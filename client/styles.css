@@ -1098,3 +1098,11 @@ body[data-ds-dark-theme] { --at-ref: #7aaaff; }   /* 宿主手动切暗色时跟
 .md-at-pop p { font-size: 12px; line-height: 17px; color: var(--ink2); margin: 0 12px 10px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .md-at-pop .md-card-note p { margin: 0 6px 8px; }
 .md-at-pop .md-card-quote { font-family: var(--serif); margin: 4px 12px 12px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* —— T08 发布采集 —— */
+.md-collect-hint { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: var(--r-sm); background: var(--hover); color: var(--ink2); font-size: 12px; line-height: 18px; }
+.md-collect-hint b { color: var(--ink); font-weight: 600; }
+.md-collect-stats { display: flex; gap: 14px; margin-top: 2px; }
+.md-collect-stats span { font-size: 12px; color: var(--ink2); }
+.md-collect-stats b { color: var(--ink); font-weight: 600; }
+.is-updated-note { color: var(--ink3); font-size: 11.5px; line-height: 16px; }
