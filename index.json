@@ -54,13 +54,15 @@
       },
       "versions": [
         {
-          "version": "2.7.2",
-          "publishTimestamp": 1794762732,
+          "version": "2.9.0",
+          "publishTimestamp": 1797269014,
           "source": {
-            "type": "npm"
+            "type": "git",
+            "url": "https://github.com/woniuniuniu/dsh-media-desk",
+            "commit": "b7eeb07576982e708cad8bfc4c6d5bc9c4160a03"
           },
           "engines": {
-            "dsh": ">=0.2.1-rc.5"
+            "dsh": ">=0.2.1-rc.5 <0.4.0-0"
           }
         }
       ]

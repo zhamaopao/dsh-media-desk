@@ -1,8 +1,12 @@
 // 开放式生图接入：任何兼容 OpenAI Images API 的服务都能用，由用户自己填地址、模型和密钥。
 import { assertPublicUrl } from './harvest.js'
 import { tr } from './i18n.js'
+import { Agent, fetch as imageFetch } from 'undici'
 
-const TIMEOUT_MS = 300_000
+// 慢速网关可能等整张图画完才返回响应头。只为长请求调整连接池，
+// 保留单张总时限和取消信号，不改宿主或其他插件的全局网络设置。
+const slowImages = new Agent({ headersTimeout: 3_660_000, bodyTimeout: 3_660_000 })
+const slowFetch = (url, options) => imageFetch(url, { ...options, dispatcher: slowImages })
 const MAX_IMAGE_BYTES = 40_000_000
 
 function extensionOf(buffer) {
@@ -111,7 +115,7 @@ async function downloadImage(entry, image, fetchImpl, signal) {
       last = permanent(err)
       continue
     }
-    const download = await fetchImpl(url, { signal, ...(trusted && image.apiKey ? { headers: { authorization: `Bearer ${image.apiKey}` } } : {}) })
+    const download = await fetchImpl(url, { signal, redirect: 'error', ...(trusted && image.apiKey ? { headers: { authorization: `Bearer ${image.apiKey}` } } : {}) })
     if (!download.ok) {
       last = new Error(tr('下载图片失败（{status}）', { status: download.status }))
       last.retryable = download.status >= 500
@@ -122,7 +126,110 @@ async function downloadImage(entry, image, fetchImpl, signal) {
   throw last
 }
 
-async function requestOpenAI(image, prompt, fetchImpl, signal) {
+/** Gemini 官方接口没有 OpenAI 的 /images/generations，生图请求改走原生 generateContent。 */
+function isGeminiEndpoint(baseUrl) {
+  try {
+    return new URL(baseUrl).hostname === 'generativelanguage.googleapis.com'
+  } catch {
+    return false
+  }
+}
+
+/** 设置里的模型名去掉 models/ 前缀。 */
+function geminiModelName(model) {
+  return String(model ?? '').trim().replace(/^models\//i, '')
+}
+
+/** 把设置里的 宽x高 换成 Gemini 支持的画幅比例，取最接近的一个。 */
+function geminiAspectRatio(size) {
+  const match = /^(\d+)\s*[x×*]\s*(\d+)$/i.exec(String(size ?? '').trim())
+  if (!match) return ''
+  const want = Math.log(Number(match[1]) / Number(match[2]))
+  const options = [['1:1', 1], ['3:4', 0.75], ['4:3', 4 / 3], ['2:3', 2 / 3], ['3:2', 3 / 2], ['4:5', 0.8], ['5:4', 1.25], ['9:16', 9 / 16], ['16:9', 16 / 9], ['21:9', 21 / 9]]
+  let best = options[0]
+  for (const option of options) {
+    if (Math.abs(Math.log(option[1]) - want) < Math.abs(Math.log(best[1]) - want)) best = option
+  }
+  return best[0]
+}
+
+async function requestGemini(image, prompt, fetchImpl, signal) {
+  const model = geminiModelName(image.model)
+  if (!model) throw permanent(new Error(tr('先填好接口地址、模型和密钥')))
+  const extra = image.extra ? JSON.parse(image.extra) : {}
+  const config = { responseModalities: ['IMAGE'], ...(extra.generationConfig ?? {}) }
+  const aspect = extra.aspectRatio ?? extra.aspect_ratio ?? geminiAspectRatio(image.size)
+  if (aspect) config.imageConfig = { aspectRatio: String(aspect), ...(config.imageConfig ?? {}) }
+  const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST',
+    redirect: 'error',
+    headers: { 'x-goog-api-key': image.apiKey, 'content-type': 'application/json' },
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: config }),
+    signal,
+  })
+  const raw = await res.text()
+  let data = null
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    // 网关偶尔返回 HTML 错误页
+  }
+  if (!res.ok) {
+    const detail = redact(data?.error?.message ?? '', image.apiKey)
+    const error = new Error(res.status === 404 ? `${tr('接口地址或模型不对（404）')}：${detail}` : explain(res.status, detail))
+    error.retryable = res.status >= 500 || res.status === 429
+    throw error
+  }
+  const parts = data?.candidates?.[0]?.content?.parts ?? []
+  const inline = parts.find(part => part?.inlineData?.data)
+  if (!inline) {
+    const text = parts.map(part => part?.text).filter(Boolean).join(' ').slice(0, 120)
+    throw permanent(new Error(text ? `${tr('生图服务没有返回图片')}：${redact(text, image.apiKey)}` : tr('生图服务没有返回图片')))
+  }
+  return { buffer: Buffer.from(inline.inlineData.data, 'base64'), revisedPrompt: undefined }
+}
+
+// 兼容先返回任务编号的图片网关。查询只使用原接口的同源地址，
+// 一旦拿到编号，后续失败只重试查询，不能再次提交计费任务。
+async function waitForImage(id, image, fetchImpl, signal, interval = 3000) {
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(id)) throw new Error(tr('生图任务编号无效'))
+  const url = `${image.baseUrl}/tasks/${id}`
+  let transient = 0
+  while (true) {
+    await sleep(interval, signal)
+    signal.throwIfAborted()
+    let response
+    try {
+      response = await fetchImpl(url, {
+        method: 'GET', headers: { authorization: `Bearer ${image.apiKey}` },
+        redirect: 'error', signal,
+      })
+    } catch (error) {
+      if (signal.aborted || ++transient >= 4) throw error
+      continue
+    }
+    const result = await response.json().catch(() => null)
+    if ((response.status === 429 || response.status >= 500) && ++transient < 4) continue
+    const data = result?.data ?? result
+    const detail = redact(data?.error?.message ?? result?.error?.message ?? result?.message ?? '', image.apiKey)
+    if (!response.ok) throw new Error(explain(response.status, detail))
+    const status = String(data?.status ?? '').toLowerCase()
+    if (['queued', 'submitted', 'processing', 'pending', 'running', 'in_progress'].includes(status)) {
+      transient = 0
+      continue
+    }
+    if (!['completed', 'succeeded', 'success'].includes(status)) {
+      throw new Error(tr('生图任务失败：{reason}', { reason: detail || redact(status, image.apiKey) || tr('未知原因') }))
+    }
+    const entry = data.result?.images?.[0] ?? data.result?.data?.[0] ?? data.result
+    if (entry?.b64_json) return { buffer: Buffer.from(entry.b64_json, 'base64') }
+    const href = typeof entry === 'string' ? entry : Array.isArray(entry?.url) ? entry.url[0] : entry?.url
+    if (!href) throw new Error(tr('生图服务没有返回图片'))
+    return downloadImage({ url: href }, image, fetchImpl, signal)
+  }
+}
+
+async function requestOpenAI(image, prompt, fetchImpl, signal, pollIntervalMs) {
   const extra = image.extra ? JSON.parse(image.extra) : {}
   const body = { model: image.model, prompt, n: 1, ...(image.size ? { size: image.size } : {}), ...(image.quality ? { quality: image.quality } : {}), ...extra }
   const res = await fetchImpl(`${image.baseUrl}/images/generations`, {
@@ -147,6 +254,15 @@ async function requestOpenAI(image, prompt, fetchImpl, signal) {
   const entry = data?.data?.[0] ?? data?.images?.[0]
   if (entry?.b64_json) return { buffer: Buffer.from(entry.b64_json, 'base64'), revisedPrompt: entry.revised_prompt }
   if (entry?.url) return downloadImage(entry, image, fetchImpl, signal)
+  const task = entry?.task_id ?? data?.data?.task_id ?? data?.task_id
+  if (task !== undefined) {
+    try {
+      return await waitForImage(task, image, fetchImpl, signal, pollIntervalMs)
+    } catch (err) {
+      if (signal.aborted) throw signal.reason
+      throw permanent(new Error(redact(err.message, image.apiKey)))
+    }
+  }
   const error = new Error(entry?.file_path ? tr('生图服务只返回了它本机的文件路径，没有可下载的地址') : tr('生图服务没有返回图片'))
   error.retryable = !data
   throw error
@@ -341,9 +457,10 @@ async function requestWan(image, prompt, fetchImpl, signal, pollIntervalMs = 300
 }
 
 async function requestOnce(image, prompt, fetchImpl, signal, options) {
+  if (image.protocol === 'openai' && isGeminiEndpoint(image.baseUrl)) return requestGemini(image, prompt, fetchImpl, signal)
   if (image.protocol === 'bailian') return requestBailian(image, prompt, fetchImpl, signal)
   if (image.protocol === 'wan') return requestWan(image, prompt, fetchImpl, signal, options.pollIntervalMs)
-  return requestOpenAI(image, prompt, fetchImpl, signal)
+  return requestOpenAI(image, prompt, fetchImpl, signal, options.pollIntervalMs)
 }
 
 /** new URL 解析失败也是 TypeError，但它不是网络问题。 */
@@ -355,27 +472,33 @@ function isUrlError(err) {
  * 生成一张图。网关抖动时自动重试一次。
  * @param {object} image - 设置里的生图配置。
  * @param {string} prompt - 提示词。
- * @param {{fetchImpl?: typeof fetch, signal?: AbortSignal, pollIntervalMs?: number}} [options] - pollIntervalMs 只用于万相异步轮询。
+ * @param {{fetchImpl?: typeof fetch, signal?: AbortSignal, pollIntervalMs?: number}} [options] - pollIntervalMs 用于异步任务轮询。
  * @returns {Promise<{buffer: Buffer, ext: string}>} 图片内容和扩展名。
  */
-export async function generateImage(image, prompt, { fetchImpl = fetch, signal, pollIntervalMs } = {}) {
+export async function generateImage(image, prompt, { fetchImpl, signal, pollIntervalMs } = {}) {
+  const timeoutMs = Math.min(3600, Math.max(30, Number(image.timeoutSeconds) || 300)) * 1000
+  fetchImpl ??= timeoutMs > 300_000 ? slowFetch : fetch
   let lastError = null
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const timeout = AbortSignal.timeout(TIMEOUT_MS)
+    const timeout = AbortSignal.timeout(timeoutMs)
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
     try {
       const { buffer } = await requestOnce(image, prompt, fetchImpl, combined, { pollIntervalMs })
       return imageBuffer(buffer)
     } catch (err) {
       if (signal?.aborted) throw err
+      if (timeout.aborted || err.name === 'TimeoutError' || ['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'].includes(err.cause?.code)) {
+        // 上游可能已收到任务，超时后不自动重复扣费。
+        throw permanent(new Error(tr('生图超时，可以重试')))
+      }
       lastError = err
       if (err.permanent || isUrlError(err)) break
-      const network = err.name === 'TypeError' || err.name === 'TimeoutError'
+      const network = err.name === 'TypeError'
       if (!err.retryable && !network) break
     }
   }
-  const message = lastError.name === 'TimeoutError' ? tr('生图超时，可以重试') : isUrlError(lastError) ? tr('图片地址不对：{reason}', { reason: redact(lastError.message, image.apiKey) }) : lastError.name === 'TypeError' ? tr('连不上生图服务：{reason}', { reason: redact(lastError.cause?.code ?? lastError.message, image.apiKey) }) : redact(lastError.message, image.apiKey)
-  throw new Error(message)
+  const message = isUrlError(lastError) ? tr('图片地址不对：{reason}', { reason: redact(lastError.message, image.apiKey) }) : lastError.name === 'TypeError' ? tr('连不上生图服务：{reason}', { reason: redact(lastError.cause?.code ?? lastError.message, image.apiKey) }) : redact(lastError.message, image.apiKey)
+  throw lastError.permanent ? permanent(new Error(message)) : new Error(message)
 }
 
 const COVER_STYLE = 'Editorial cover image, striking composition with calm negative space in the lower third, refined and cinematic, no text, no letters, no logo.'

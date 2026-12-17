@@ -30,6 +30,11 @@ test('海外平台的帖子和资料整理成统一字段', () => {
   assert.equal(x.url, 'https://x.com/X/status/2117375669432664133')
   assert.equal(x.views, 2373286)
   assert.equal(x.shares, 1030)
+  // #6：部分时间线的 media 字段是对象或字符串，仍要保留帖子和统计。
+  for (const media of [{}, 'unexpected', null, undefined]) {
+    const [post] = normalizePosts('X', { ...xOutput, timeline: [{ ...xOutput.timeline[0], media }] })
+    assert.deepEqual(post, x)
+  }
   assert.equal(x.publishedAt, '2026-11-02T21:57:53.000Z')
 
   assert.deepEqual(normalizeProfile('TikTok', { profile: { user: { nickname: 'TikTok', signature: 'Your next discovery', follower_count: 96598422 } } }), { nickname: 'TikTok', description: 'Your next discovery', followers: 96598422 })

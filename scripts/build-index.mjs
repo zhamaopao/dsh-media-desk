@@ -6,6 +6,7 @@
 // `npm publish` 之后跑一次：
 //
 //   npm run index
+import semver from 'semver'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { parseMarketIndex } from '@deepseek-ai/dsh-plugin-market-index'
 import { latestMarketVersion, reconcileDistTags } from './index-entry.mjs'
@@ -26,7 +27,12 @@ const response = await fetch(`https://registry.npmjs.org/${manifest.name}`, {
 if (!response.ok) throw new Error(`npm registry 返回 ${response.status}：${manifest.name}`)
 const registry = await response.json()
 
-plugin.versions = [latestMarketVersion(registry)]
+const next = latestMarketVersion(registry)
+if (plugin.versions.some(v => semver.gt(v.version, next.version))) {
+  console.log('保留现有索引，npm 最新版本仍为 ' + next.version)
+  process.exit(0)
+}
+plugin.versions = [next]
 reconcileDistTags(plugin, plugin.versions)
 
 // 官方校验器是格式的唯一判据：分类、图标、区间、时间戳任何一项不合规都会在这里抛错。

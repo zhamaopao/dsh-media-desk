@@ -2,6 +2,8 @@ node_modules/
 dist/
 *.tgz
 .DS_Store
+.deployment/
+.pnpm-store/
 index.json.tmp
 
 # 二开工作区：架构/开发手册/菜谱/需求文档，不随仓库提交

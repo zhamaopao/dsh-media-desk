@@ -1,9 +1,10 @@
-// 版本自查：问 npm registry 上最新发布的是哪个版本，和本地 package.json 比一比。
+// 版本自查：先读项目索引，失败时回退 npm 和镜像，和本地 package.json 比一比。
 // registry 慢或挂了就安静地失败，不挡工作台加载。
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const VERSION_URLS = [
+  'https://raw.githubusercontent.com/woniuniuniu/dsh-media-desk/main/index.json',
   'https://registry.npmjs.org/dsh-media-desk/latest',
   'https://registry.npmmirror.com/dsh-media-desk/latest',
 ]
@@ -58,7 +59,9 @@ async function fetchVersion(url, fetchImpl) {
     const res = await fetchImpl(url, { signal: abort.signal, headers: { accept: 'application/json' } })
     if (!res.ok) return null
     const body = await res.json()
-    return typeof body?.version === 'string' ? body.version : null
+    const versions = body?.plugins?.find?.(entry => entry.name === 'dsh-media-desk')?.versions
+    const version = versions?.[0]?.version ?? body?.version
+    return parseVersion(version) ? version : null
   } catch {
     return null
   } finally {
@@ -68,7 +71,7 @@ async function fetchVersion(url, fetchImpl) {
 
 /**
  * 版本检查器。read() 给出 { current, latest, updateAvailable, failed, checkedAt, ready }。
- * 两个 registry 依次试，先成功的算数；同一时刻只发一轮请求。
+ * 索引和两个 registry 依次试，先成功的算数；同一时刻只发一轮请求。
  */
 export function createVersionCheck({ fetchImpl = fetch, now = Date.now } = {}) {
   const current = currentVersion()

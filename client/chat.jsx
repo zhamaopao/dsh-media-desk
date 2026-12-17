@@ -1,9 +1,9 @@
 // 侧边对话：一句话改一切。解析和执行都在 Host，这里只负责展示回执。
 import React from 'react'
-import { clearChat, openItem, sendChat, setDesk, undo, useDesk } from './desk.js'
-import { t } from './i18n.js'
+import { clearChat, fetchMentions, openItem, sendChat, setDesk, undo, useDesk } from './desk.js'
+import { t, useLang } from './i18n.js'
+import { addMention, isComposing, mentionLimit, mentionMessage, mentionOptions, mentionToken, removeMentionToken } from './mentions.js'
 import { Icon, IconButton } from './ui.jsx'
-import { Media } from './card.jsx'
 
 // ---- T06 对话 @ 引用 ----
 // kind 图标（AtMenu 与预览浮卡共用）：与素材墙 kind- 类同一套语义
@@ -44,7 +44,8 @@ function Receipt({ receipt }) {
 
 /** T06 追加拍板（2026-12-15，用户实测第 2 轮修订）：@token 显示文本 = 标题第一行截到第一个空白 → 超 24 字符再截 → 有内容被藏掉补「…」。
  * 显示 token 保证不含空白：镜像高亮/整块删/裸 @ chip 兜底正则全长命中，「@ 内容必须全蓝」不再依赖 mention 登记时机。
- * 数据结构不变：mention 仍存全量 title，显示处处用 shortTitle 现算——旧消息 chip 自动统一，host 注入不受影响。 */
+ * 数据结构不变：mention 仍存全量 title，显示处处用 shortTitle 现算——旧消息 chip 自动统一，host 注入不受影响。
+ * 融合（2.9.0）：上游选择式引用持久化形状是 {id,label,trigger}（无 title），这里 label 兜底当 title 用。 */
 const AT_DISPLAY_MAX = 24
 function shortTitle(title) {
   const line = (String(title ?? '').split(/\r?\n/)[0] ?? '').trim()
@@ -60,12 +61,13 @@ function renderAtText(message) {
   // ① 新消息正文就是 shortTitle——直接命中；② 旧消息是全量 title 或更早的无省略号截断——逐一试三种形态；
   // ③ 都不命中交给裸 @ 兜底（token 无空白，兜底正则全长命中，保证「@ 内容必须全蓝」无死角）
   const mentions = (Array.isArray(message.mentions) ? message.mentions : [])
-    .filter(m => m && typeof m.title === 'string')
+    .filter(m => m && typeof (m.title ?? m.label) === 'string')
     .map(m => {
-      const display = shortTitle(m.title)
+      const title = m.title ?? m.label
+      const display = shortTitle(title)
       const legacy = display.replace(/…$/, '')   // 第一轮截断无省略号，历史消息兼容
-      const token = esc.includes(`@${m.title}`) ? m.title : (esc.includes(`@${display}`) ? display : (esc.includes(`@${legacy}`) ? legacy : null))
-      return { ...m, token }
+      const token = esc.includes(`@${title}`) ? title : (esc.includes(`@${display}`) ? display : (esc.includes(`@${legacy}`) ? legacy : null))
+      return { ...m, title, token }
     })
     .filter(m => m.token)
   const known = new Set(mentions.map(m => m.token))
@@ -269,22 +271,43 @@ function hidePreviewCard() {
 }
 
 /** 对话面板：首页的助手和成稿工作区共用。每条灵感有自己的对话。 */
-export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, disabled = false, intro = true }) {
+export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, disabled = false, intro = true, onSend, onCancelQuote, contextQuote, composerRef }) {
   const all = useDesk(s => s.state.chat)
   const chat = React.useMemo(() => all.filter(m => (m.itemId ?? null) === (itemId ?? null)), [all, itemId])
-  const thinking = useDesk(s => s.thinking)
-  const quote = useDesk(s => s.chatQuote)
+  const hostThinking = useDesk(s => s.thinking)
+  const storedQuote = useDesk(s => s.chatQuote)
+  const quote = contextQuote === undefined ? storedQuote : contextQuote
+  const [sending, setSending] = React.useState(false)
+  const thinking = hostThinking || sending
+  const sendLock = React.useRef(false)
+  const language = useLang()
   const items = useDesk(s => s.state.items)
   const [text, setText] = React.useState('')
   // T06 @ 引用：at = { mode:'root'|'sub', subOf, query, pending:{start,end} } | null
   const [at, setAt] = React.useState(null)
   const [mentions, setMentions] = React.useState([])
-  
+  // 这段是粘进来的还是自己打的：粘贴进来的整段素材，里面的链接不用去读
+  const pasted = React.useRef(false)
+  const [picked, setPicked] = React.useState([])
+  const [picker, setPicker] = React.useState(null)
+  const [catalog, setCatalog] = React.useState({ contexts: [], commands: [] })
+  const [catalogReady, setCatalogReady] = React.useState(false)
+  const [loading, setLoading] = React.useState(false)
+  const [catalogError, setCatalogError] = React.useState(false)
+  const [catalogRetry, setCatalogRetry] = React.useState(0)
+  const [notice, setNotice] = React.useState('')
   const scroller = React.useRef(null)
   const input = React.useRef(null)
   const mirror = React.useRef(null)
+  const composing = React.useRef(false)
+  const selection = React.useRef(null)
   const atClosedAt = React.useRef(0)   // Esc 关闭时刻：抑制 keyup detect 立即重开（审查 Important 2）
   const atOpen = Boolean(at)
+  const listId = React.useId()
+  const helpId = React.useId()
+  const open = Boolean(picker)
+  const options = React.useMemo(() => mentionOptions(catalog, picker, picked), [catalog, picker, picked])
+  const maxMentions = mentionLimit(catalog)
 
   React.useEffect(() => {
     if (scroller.current) scroller.current.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })
@@ -296,8 +319,8 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     el.style.height = `${Math.min(el.scrollHeight, 140)}px`
   }, [text])
   React.useEffect(() => {
-    if (quote) input.current?.focus()
-  }, [quote])
+    if (quote && contextQuote === undefined) input.current?.focus()
+  }, [quote, contextQuote])
 
   // ---- T06 @ 引用：检测 / 镜像层 / 键盘仲裁 / 删除节奏（交互逻辑照抄 mock-交互稿.html） ----
   const renderMirror = () => {
@@ -308,7 +331,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     // 高亮已登记 token（2026-12-15 实测修，第 2 轮定稿）：显示 token = shortTitle（不含空白），
     // 旧通配正则 /@[^\s@]+\s+/ 在空格处断色（@ 后蓝、空格后白）——改为按登记表字面替换（一次合成单遍正则，
     // 不会命中已插入的 <b> 标签内部；长 token 先排防前缀吞并），裸 @ 再用「成型 token」规则兜底（token 无空白，全长命中不断色）
-    const tokens = [...new Set(mentions.map(m => shortTitle(m.title)).filter(Boolean))].sort((a, b) => b.length - a.length)
+    const tokens = [...new Set(mentions.map(m => shortTitle(m.title ?? m.label)).filter(Boolean))].sort((a, b) => b.length - a.length)
     if (tokens.length) {
       const re = new RegExp(`@(${tokens.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'g')
       html = html.replace(re, m => `<b>${m}</b>`)
@@ -444,14 +467,144 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     return atFilter(sorted.map(i => ({ id: i.id, title: i.title, kind: i.kind, tags: i.tags, isCurrent: i.id === itemId, hasSub: validSnapshots(i).length > 0, isSnapshot: false })), at.query).find(r => r.id === id)
   }
 
-  const send = (value) => {
-    const message = (value ?? text).trim()
-    if (!message || thinking || disabled) return
-    setText('')
+  React.useEffect(() => {
+    if (!open) return
+    let alive = true
+    const controller = new AbortController()
+    setLoading(true)
+    setCatalogError(false)
+    // 请求可能在浏览器连接池里排队；超时覆盖 fetch 和读取 body，而不永久显示读取中。
+    const timeout = setTimeout(() => {
+      if (!alive) return
+      alive = false
+      controller.abort()
+      setCatalogError('timeout')
+      setLoading(false)
+    }, 10000)
+    fetchMentions({ signal: controller.signal }).then(data => {
+      if (alive) { setCatalog(data); setCatalogReady(true) }
+    }).catch(() => {
+      if (alive) setCatalogError(true)
+    }).finally(() => {
+      clearTimeout(timeout)
+      if (alive) setLoading(false)
+    })
+    return () => { alive = false; clearTimeout(timeout); controller.abort() }
+  }, [open, language, catalogRetry])
+  React.useEffect(() => {
+    if (picker && options.length) document.getElementById(`${listId}-${Math.min(picker.index, options.length - 1)}`)?.scrollIntoView({ block: 'nearest' })
+  }, [picker?.index, options.length, listId])
+
+  const send = async (value) => {
+    // T06 @ 引用：正文里的 @token 已按显示文本写入，picked（上游选择式引用）与 mentions（T06 菜单登记，全量 title）合并上报；
+    // host 侧 normalizeMentions 按 id 去重，T06 条目（item:<id> 形状一致）优先保留。
+    const message = mentionMessage(value ?? text, picked)
+    if (!message || thinking || disabled || sendLock.current) return false
+    sendLock.current = true
+    setSending(true)
     setAt(null)
     hidePreviewCard()
-    sendChat(message, mentions)
+    setPicker(null)
+    setNotice('')
+    const mergedMentions = [...mentions, ...picked.filter(p => !mentions.some(m => m.id === p.id))]
+    // 请求失败保留正文和选择，用户可以原样重试。
+    try {
+      if (await (onSend || sendChat)(message, { mentions: mergedMentions, ...(pasted.current ? { pasted: true } : {}) })) {
+        pasted.current = false
+        if (input.current) input.current.value = ''   // textarea 受控 value={text}，但要立刻清掉镜像层残留
+        setText('')
+        setPicked([])
+        setMentions([])
+        renderMirror()
+        return true
+      }
+      if (value !== undefined) setText(value)
+      return false
+    } finally { sendLock.current = false; setSending(false) }
+  }
+  React.useLayoutEffect(() => {
+    if (selection.current === null || !input.current) return
+    input.current.focus()
+    input.current.setSelectionRange(selection.current, selection.current)
+    selection.current = null
+  })
+  React.useEffect(() => {
+    setText('')
+    setPicked([])
+    setPicker(null)
+    setNotice('')
+    setAt(null)
     setMentions([])
+  }, [itemId])
+  React.useEffect(() => {
+    if (picker && options.length) document.getElementById(`${listId}-${Math.min(picker.index, options.length - 1)}`)?.scrollIntoView({ block: 'nearest' })
+  }, [picker?.index, options.length, listId])
+
+  const updateInput = (element) => {
+    setText(element.value)
+    setNotice('')
+    setPicker(composing.current ? null : mentionToken(element.value, element.selectionStart, element.selectionEnd))
+    renderMirror()
+  }
+  const choose = (option) => {
+    const el = input.current
+    if (!option || !picker || !catalogReady) return
+    // 鼠标或方向键把光标移出原位置后，旧浮层不可继续修改正文。
+    if (!el || el.selectionStart !== picker.caret || el.selectionEnd !== picker.caret) { setPicker(null); return }
+    const next = addMention(picked, option, picker.trigger, maxMentions)
+    if (next.error) { setNotice(t('最多选择 {max} 个引用或指令', { max: maxMentions })); return }
+    const replacement = removeMentionToken(text, picker)
+    if (!replacement) { setPicker(null); return }
+    selection.current = replacement.caret
+    setText(replacement.text)
+    setPicked(next.picked)
+    setPicker(null)
+    setNotice('')
+    renderMirror()
+  }
+  if (composerRef) composerRef.current = { focus: () => input.current?.focus(), send }
+  const onKeyDown = (event) => {
+    if (isComposing(event, composing.current)) return
+    if (onAtKey(event)) return
+    if (picker) {
+      if (event.key === 'Escape') { event.preventDefault(); setPicker(null); return }
+      if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { setPicker(null); return }
+      if (options.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+        event.preventDefault()
+        const direction = event.key === 'ArrowDown' ? 1 : -1
+        setPicker(current => ({ ...current, index: (Math.min(current.index, options.length - 1) + direction + options.length) % options.length }))
+        return
+      }
+      if (!event.shiftKey && (event.key === 'Enter' || event.key === 'Tab') && (loading || catalogError || options.length)) {
+        event.preventDefault()
+        choose(options[Math.min(picker.index, options.length - 1)])
+        return
+      }
+    }
+    if (event.key === 'Backspace') {
+      // T06 删除节奏：光标紧贴完整 token（@显示文本␣ 单空格收尾）时整块删；双空格状态第一下走原生（删保护空格）。
+      // 正文 token 是 shortTitle 截断显示（2026-12-15 追加拍板），整块删按 shortTitle(x.title) 命中已登记 mention；
+      // 整块删必须命中已登记 mention（终审 I1：手打的「@xxx 和 」这类裸 @ 段严禁被整段清掉）
+      const ta = event.currentTarget
+      if (ta.selectionStart === ta.selectionEnd && !event.altKey && !event.ctrlKey) {
+        const before = ta.value.slice(0, ta.selectionStart)
+        const atPos = before.lastIndexOf('@')
+        const seg = atPos >= 0 ? before.slice(atPos) : ''
+        const title = seg.length >= 3 ? seg.slice(1, -1) : ''
+        const hit = mentions.find(x => (x.title ?? x.label) === title || shortTitle(x.title ?? x.label) === title || shortTitle(x.title ?? x.label).replace(/…$/, '') === title)
+        if (seg.endsWith(' ') && !seg.endsWith('  ') && /^@\S/.test(seg) && title && hit) {
+          event.preventDefault()
+          const start = ta.selectionStart - seg.length
+          ta.value = ta.value.slice(0, start) + ta.value.slice(ta.selectionEnd)
+          ta.setSelectionRange(start, start)
+          removeMention(hit.title ?? hit.label)
+          setText(ta.value)
+          renderMirror()
+        }
+      }
+      return
+    }
+    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send() }
   }
   // 消息流 chip 悬浮预览：已登记 mention 按 id 精确反查；裸 @ chip 按 title 兜底（用户追加拍板：历史消息 @ 也统一超链接样式）
   const previewApi = React.useMemo(() => ({
@@ -488,6 +641,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
           <div className="md-dock-intro">
             <h3>{t('说一句话，')}<br />{t('剩下的我来补全。')}</h3>
             <p>{t('选题、灵感、内容、排期、风格和写作标准，都可以直接说。每一步都能撤销。')}</p>
+            <p>{t('输入 @ 引用资料，输入 / 选择指令或 DSH Skill。')}</p>
           </div>
         ) : chat.map(message => <Message key={message.id} message={message} canUndoThis={message === lastBot && message.undoable} onPreview={previewApi} />)}
         {thinking ? <div className="md-msg is-bot"><span className="md-shimmer">{t('正在处理……')}</span></div> : null}
@@ -502,7 +656,38 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
           <div className="md-composer-ctx">
             <Icon name="target" size={12} />
             <span>{quote.text ? t('{label}：{text}', { label: quote.label, text: quote.text }) : quote.label}</span>
-            <button type="button" aria-label={t('取消引用')} onClick={() => setDesk({ chatQuote: null })}><Icon name="close" size={11} /></button>
+            <button type="button" aria-label={t('取消引用')} onClick={() => { setDesk({ chatQuote: null }); onCancelQuote?.() }}><Icon name="close" size={11} /></button>
+          </div>
+        ) : null}
+        {picked.length ? (
+          <div className="md-mention-chips" aria-label={t('已选择的引用与指令')}>
+            {picked.map(row => <span className="md-mention-chip" key={row.id}><span className="md-mention-label">{row.trigger}{row.label}</span><button type="button" disabled={thinking} aria-label={t('移除引用 {name}', { name: row.label })} onClick={() => { setPicked(current => current.filter(item => item.id !== row.id)); setNotice('') }}><Icon name="close" size={11} /></button></span>)}
+          </div>
+        ) : null}
+        {picker ? (
+          <div className="md-mention-picker">
+            <div className="md-mention-help" role="status">{loading ? (catalogReady ? t('正在刷新引用，已有引用仍可选择') : t('正在读取引用……')) : catalogError === 'timeout' ? t('读取引用超时，请重试') : catalogError ? t('读取引用失败，请重试') : picked.length >= maxMentions ? t('最多选择 {max} 个引用或指令', { max: maxMentions }) : t('↑↓ 选择，Enter 或 Tab 确认，Esc 关闭')}</div>
+            {catalogError ? <button type="button" aria-label={t('重试读取引用')} onMouseDown={event => event.preventDefault()} onClick={() => setCatalogRetry(value => value + 1)}>{t('重试读取引用')}</button> : null}
+            <div id={listId} role="listbox" aria-label={picker.trigger === '@' ? t('可引用的资料') : t('可用的指令')}>
+              {!loading && !catalogError && !options.length ? <p className="md-mention-help">{t('没有匹配项')}</p> : null}
+              {options.map((option, index) => (
+                <button
+                  key={option.id}
+                  id={`${listId}-${index}`}
+                  type="button"
+                  role="option"
+                  tabIndex={-1}
+                  aria-selected={index === Math.min(picker.index, options.length - 1)}
+                  disabled={!catalogReady || picked.length >= maxMentions}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => choose(option)}
+                  onMouseEnter={() => setPicker(current => current && ({ ...current, index }))}
+                >
+                  <span className="md-mention-option-head"><b>{option.name || option.id}</b><small>{option.group}</small></span>
+                  {option.hint ? <span className="md-mention-option-hint">{option.hint}</span> : null}
+                </button>
+              ))}
+            </div>
           </div>
         ) : null}
         <div className="md-at-mirror" ref={mirror} aria-hidden="true" />
@@ -510,44 +695,28 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
           ref={input}
           rows={1}
           aria-label={t('给助手发消息')}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={open}
+          aria-haspopup="listbox"
+          aria-controls={open ? listId : undefined}
+          aria-activedescendant={open && options.length ? `${listId}-${Math.min(picker.index, options.length - 1)}` : undefined}
+          aria-describedby={helpId}
           value={text}
-          disabled={disabled}
+          disabled={disabled || thinking}
           placeholder={placeholder}
-          onChange={e => { setText(e.target.value); detect() }}
+          onPaste={(e) => { if ((e.clipboardData?.getData('text') ?? '').length > 200) pasted.current = true }}
+          onChange={e => { setText(e.target.value); updateInput(e.target); detect() }}
           onClick={detect}
           onKeyUp={e => { if (!e.nativeEvent.isComposing) detect() }}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return
-            if (onAtKey(event)) return
-            if (event.key === 'Backspace') {
-              // T06 删除节奏：光标紧贴完整 token（@显示文本␣ 单空格收尾）时整块删；双空格状态第一下走原生（删保护空格）。
-              // 正文 token 是 shortTitle 截断显示（2026-12-15 追加拍板），整块删按 shortTitle(x.title) 命中已登记 mention；
-              // 整块删必须命中已登记 mention（终审 I1：手打的「@xxx 和 」这类裸 @ 段严禁被整段清掉）
-              const ta = event.currentTarget
-              if (ta.selectionStart === ta.selectionEnd && !event.altKey && !event.ctrlKey) {
-                const before = ta.value.slice(0, ta.selectionStart)
-                const atPos = before.lastIndexOf('@')
-                const seg = atPos >= 0 ? before.slice(atPos) : ''
-                const title = seg.length >= 3 ? seg.slice(1, -1) : ''
-                if (seg.endsWith(' ') && !seg.endsWith('  ') && /^@\S/.test(seg) && title && mentions.some(x => x.title === title || shortTitle(x.title) === title || shortTitle(x.title).replace(/…$/, '') === title)) {
-                  event.preventDefault()
-                  const start = ta.selectionStart - seg.length
-                  ta.value = ta.value.slice(0, start) + ta.value.slice(ta.selectionEnd)
-                  ta.setSelectionRange(start, start)
-                  removeMention(mentions.find(x => x.title === title || shortTitle(x.title) === title || shortTitle(x.title).replace(/…$/, '') === title)?.title)
-                  setText(ta.value)
-                  renderMirror()
-                }
-              }
-              return
-            }
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault()
-              send()
-            }
-          }}
+          onSelect={event => { if (picker && (event.target.selectionStart !== picker.caret || event.target.selectionEnd !== picker.caret)) setPicker(null) }}
+          onBlur={() => setPicker(null)}
+          onCompositionStart={() => { composing.current = true; setPicker(null) }}
+          onCompositionEnd={event => { composing.current = false; updateInput(event.target); detect() }}
+          onKeyDown={onKeyDown}
         />
-        <button type="submit" className="md-send" aria-label={t('发送')} disabled={!text.trim() || thinking || disabled}><Icon name="send" size={15} /></button>
+        <button type="submit" className="md-send" aria-label={t('发送')} disabled={(!text.trim() && !picked.length) || thinking || disabled}><Icon name="send" size={15} /></button>
+        <span id={helpId} className="md-mention-status" role="status">{notice || (picked.length ? t('已选择 {n}/{max} 个引用或指令', { n: picked.length, max: maxMentions }) : t('输入 @ 引用资料，输入 / 选择指令或 DSH Skill。'))}</span>
         {atOpen && itemId ? (
           <AtMenu
             mode={at.mode}

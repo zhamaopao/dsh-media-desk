@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createVersionCheck, currentVersion, isNewerRelease, parseVersion } from '../src/version.js'
 
+const INDEX = 'https://raw.githubusercontent.com/woniuniuniu/dsh-media-desk/main/index.json'
 const NPM = 'https://registry.npmjs.org/dsh-media-desk/latest'
 const MIRROR = 'https://registry.npmmirror.com/dsh-media-desk/latest'
 
@@ -78,7 +79,7 @@ test('currentVersion 读得到自己的 package.json', () => {
   assert.match(currentVersion() ?? '', /^\d+\.\d+\.\d+/)
 })
 
-test('第一个 registry 就成了就用它，一小时内的第二次读走缓存', async () => {
+test('索引无法读取时使用 npm，一小时内的第二次读走缓存', async () => {
   let now = 1_000
   const fetchImpl = fakeFetch({ [NPM]: '9.9.9' })
   const check = createVersionCheck({ fetchImpl, now: () => now })
@@ -93,14 +94,14 @@ test('第一个 registry 就成了就用它，一小时内的第二次读走缓�
 
   now += 30 * 60 * 1000
   await check.read()
-  assert.equal(fetchImpl.calls.length, 1)
+  assert.deepEqual(fetchImpl.calls, [INDEX, NPM])
 })
 
 test('registry 挂了换镜像；全挂时标记失败，不冒充有新版本', async () => {
   const fallback = fakeFetch({ [MIRROR]: '9.9.9' })
   const info = await createVersionCheck({ fetchImpl: fallback, now: () => 1_000 }).read()
   assert.equal(info.latest, '9.9.9')
-  assert.deepEqual(fallback.calls, [NPM, MIRROR])
+  assert.deepEqual(fallback.calls, [INDEX, NPM, MIRROR])
 
   const down = fakeFetch({})
   const failed = await createVersionCheck({ fetchImpl: down, now: () => 1_000 }).read()
@@ -114,13 +115,13 @@ test('失败半分钟后才重试，成功一小时内不再问', async () => {
   const down = fakeFetch({})
   const failing = createVersionCheck({ fetchImpl: down, now: () => now })
   await failing.read()
-  assert.equal(down.calls.length, 2)
+  assert.equal(down.calls.length, 3)
   now = 10_000
   await failing.read()
-  assert.equal(down.calls.length, 2)
+  assert.equal(down.calls.length, 3)
   now = 40_000
   await failing.read()
-  assert.equal(down.calls.length, 4)
+  assert.equal(down.calls.length, 6)
 
   now = 0
   let answer = '9.9.9'
@@ -136,4 +137,14 @@ test('失败半分钟后才重试，成功一小时内不再问', async () => {
   const again = await ok.read()
   assert.equal(calls.length, 2)
   assert.equal(again.updateAvailable, true)
+})
+
+test('项目索引中的新版即使还没上 npm 也能提示', async () => {
+  const fetchImpl = async url => {
+    assert.equal(url, INDEX)
+    return Response.json({ plugins: [{ name: 'dsh-media-desk', versions: [{ version: '9.0.0' }] }] })
+  }
+  const result = await createVersionCheck({ fetchImpl }).read()
+  assert.equal(result.latest, '9.0.0')
+  assert.equal(result.updateAvailable, true)
 })

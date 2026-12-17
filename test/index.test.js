@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import semver from 'semver'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { marketInstallTarget, parseMarketIndex } from '@deepseek-ai/dsh-plugin-market-index'
@@ -15,23 +16,34 @@ const doc = (overrides = {}) => ({
   ...overrides,
 })
 
-test('index.json：官方校验器接受，安装地址指向 npm 上的 dsh-media-desk', () => {
+test('index.json：官方校验器接受，安装地址指向官方包或本仓库的固定提交', () => {
   const index = JSON.parse(readFileSync(new URL('../index.json', import.meta.url), 'utf8'))
   const parsed = parseMarketIndex(index, INDEX_URL)
   assert.equal(parsed.plugins.length, 1)
   const [plugin] = parsed.plugins
   assert.equal(plugin.name, 'dsh-media-desk')
   const [version] = plugin.versions
-  // 版本号每次发版都会变，这里只认格式
+  if (version.source.type === 'git') {
+    assert.match(version.source.commit, /^[0-9a-f]{40}$/)
+    assert.equal(marketInstallTarget(plugin.name, version).spec, 'git+https://github.com/woniuniuniu/dsh-media-desk.git#' + version.source.commit)
+    return
+  }
   assert.match(marketInstallTarget(plugin.name, version).spec, /^dsh-media-desk@\d+\.\d+\.\d+$/)
 })
 
-test('index.json：列表里的版本和 engines 与 package.json 一致', () => {
+test('index.json：已发布版本的 engines 保持一致，开发版单独验证宿主范围', () => {
   const index = JSON.parse(readFileSync(new URL('../index.json', import.meta.url), 'utf8'))
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   const plugin = index.plugins.find(entry => entry.name === manifest.name)
   assert.ok(plugin, 'index.json 里没有当前包名')
-  assert.equal(plugin.versions[0].engines.dsh, manifest.engines.dsh)
+  // 市场索引只描述已发布的包，不能把本地候选版的兼容范围写到旧包上。
+  const published = plugin.versions.find(v => v.version === manifest.version)
+  if (published) assert.equal(published.engines.dsh, manifest.engines.dsh)
+  else assert.ok(semver.gt(manifest.version, plugin.versions[0].version))
+  for (const version of ['0.2.1-rc.5', '0.2.2-rc.5', '0.3.0-rc.2', '0.3.0']) {
+    assert.ok(semver.satisfies(version, manifest.engines.dsh, { includePrerelease: true }))
+  }
+  assert.ok(!semver.satisfies('0.4.0-rc.1', manifest.engines.dsh, { includePrerelease: true }))
 })
 
 test('latestMarketVersion：取最新发布，发布时间转成 Unix 秒，engines 用发布时的声明', () => {

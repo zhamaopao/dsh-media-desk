@@ -1,7 +1,7 @@
 // 设置：开放接入的生图模型和保存位置。
 import React from 'react'
 import { saveSettings, setDesk, testImage, useDesk } from './desk.js'
-import { t, useLang } from './i18n.js'
+import { t, lang, useLang } from './i18n.js'
 import { updateUrl, useVersionInfo } from './version.js'
 import { Dialog, Icon } from './ui.jsx'
 
@@ -9,13 +9,14 @@ import { Dialog, Icon } from './ui.jsx'
 const PRESETS = [
   { id: 'openai', label: 'OpenAI', protocol: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-image-1', size: '1536x1024', quality: 'medium', extra: '' },
   { id: 'xai', label: 'xAI', protocol: 'openai', baseUrl: 'https://api.x.ai/v1', model: 'grok-2-image', size: '', quality: '', extra: '' },
+  { id: 'gemini', label: 'Gemini', protocol: 'openai', baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-3-pro-image', size: '1536x1024', quality: '', extra: '' },
   { id: 'ark', label: '火山方舟', protocol: 'openai', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', model: '', size: '1024x1024', quality: '', extra: '' },
   { id: 'zhipu', label: '智谱', protocol: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'cogview-4', size: '1024x1024', quality: '', extra: '' },
   { id: 'silicon', label: '硅基流动', protocol: 'openai', baseUrl: 'https://api.siliconflow.cn/v1', model: '', size: '', quality: '', extra: '{"image_size":"1024x1024"}' },
   { id: 'bailian', label: '阿里云百炼', protocol: 'bailian', baseUrl: 'https://dashscope.aliyuncs.com', model: 'qwen-image-2.0-pro', size: '2688x1536', quality: '', extra: '' },
   { id: 'bailian-token', label: '百炼 Token Plan', protocol: 'bailian', baseUrl: 'https://token-plan.cn-beijing.maas.aliyuncs.com', model: 'qwen-image-3.0-pro', size: '1024x1024', quality: '', extra: '' },
   { id: 'wan', label: '百炼万相（异步）', protocol: 'wan', baseUrl: 'https://dashscope.aliyuncs.com', model: 'wan2.5-t2i-preview', size: '1280x1280', quality: '', extra: '' },
-  { id: 'custom', label: '其他自定义', baseUrl: '', model: '', size: '1024x1024', quality: '', extra: '' },
+  { id: 'custom', label: '其他自定义', protocol: 'openai', baseUrl: '', model: '', size: '', quality: '', extra: '' },
 ]
 
 // 中文和 English 各用自己的语言写，切错了也认得出来
@@ -37,7 +38,7 @@ export function SettingsDialog() {
   React.useEffect(() => {
     if (!open || !settings) return
     const { image } = settings
-    setForm({ source: image.source ?? 'http', protocol: image.protocol ?? 'openai', language: settings.language ?? 'auto', baseUrl: image.baseUrl, model: image.model, apiKey: '', size: image.size, quality: image.quality, toolSize: image.toolSize ?? '1536x1024', toolQuality: image.toolQuality ?? '', extra: image.extra, exportDir: settings.exportDir ?? '', generateImages: settings.generateImages !== false, imageCount: settings.imageCount, shotCount: settings.shotCount })
+    setForm({ automation: settings.automation ?? 'off', timeoutSeconds: image.timeoutSeconds ?? 300, concurrency: image.concurrency ?? 3, source: image.source ?? 'http', protocol: image.protocol ?? 'openai', language: settings.language ?? 'auto', baseUrl: image.baseUrl, model: image.model, apiKey: '', size: image.size, quality: image.quality, toolSize: image.toolSize ?? '1536x1024', toolQuality: image.toolQuality ?? '', extra: image.extra, exportDir: settings.exportDir ?? '', generateImages: settings.generateImages !== false, imageCount: settings.imageCount, shotCount: settings.shotCount })
     setSample(null)
   }, [open, settings])
   if (!open || !form) return null
@@ -45,7 +46,7 @@ export function SettingsDialog() {
   const set = (key, value) => setForm(f => ({ ...f, [key]: value }))
   const payload = () => ({
     language: form.language,
-    image: { source: form.source, protocol: form.protocol, baseUrl: form.baseUrl, model: form.model, apiKey: form.apiKey, size: form.size, quality: form.quality, toolSize: form.toolSize, toolQuality: form.toolQuality, extra: form.extra },
+    image: { timeoutSeconds: Number(form.timeoutSeconds), concurrency: Number(form.concurrency), source: form.source, protocol: form.protocol, baseUrl: form.baseUrl, model: form.model, apiKey: form.apiKey, size: form.size, quality: form.quality, toolSize: form.toolSize, toolQuality: form.toolQuality, extra: form.extra },
     exportDir: form.exportDir, generateImages: form.generateImages, imageCount: Number(form.imageCount), shotCount: Number(form.shotCount),
   })
   const activePreset = PRESETS.find(p => p.baseUrl && p.baseUrl === form.baseUrl && (p.protocol ?? 'openai') === form.protocol)?.id ?? (form.baseUrl ? 'custom' : null)
@@ -53,7 +54,7 @@ export function SettingsDialog() {
     <Dialog title={t('设置')} onClose={close} width={520}>
       <form className="md-form" onSubmit={async (event) => {
         event.preventDefault()
-        if (await saveSettings(payload())) close()
+        if (await saveSettings({ ...payload(), automation: form.automation })) close()
       }}>
         <div className="md-field">
           <span>{t('语言')}</span>
@@ -85,13 +86,14 @@ export function SettingsDialog() {
           <span>{t('生图模型')}</span>
           <div className="md-presets">
             {PRESETS.map(preset => (
-              <button type="button" key={preset.id} className={activePreset === preset.id ? 'is-on' : ''} onClick={() => setForm(f => ({ ...f, protocol: preset.protocol ?? f.protocol, baseUrl: preset.baseUrl, model: preset.model, size: preset.size, quality: preset.quality, extra: preset.extra }))}>{t(preset.label)}</button>
+              <button type="button" key={preset.id} className={activePreset === preset.id ? 'is-on' : ''} onClick={() => setForm(f => ({ ...f, protocol: preset.protocol ?? f.protocol, apiKey: preset.baseUrl === f.baseUrl ? f.apiKey : '', baseUrl: preset.baseUrl, model: preset.model, size: preset.size, quality: preset.quality, extra: preset.extra }))}>{t(preset.label)}</button>
             ))}
           </div>
-          <small>{t('支持 OpenAI 兼容图片接口（/images/generations），以及阿里云百炼的千问同步接口和万相异步接口。')}</small>
+          <small>{t('支持 OpenAI 兼容图片接口（/images/generations）、Gemini 原生接口和阿里云百炼。')}</small>
         </div>
         <label className="md-field">
           <span>{t('接口地址')}</span>
+          {form.protocol === 'openai' ? <small>{t('自定义服务填到 /v1 或粘贴完整生图地址，支持直接出图和返回任务编号。')}</small> : null}
           <input type="url" value={form.baseUrl} onChange={e => set('baseUrl', e.target.value)} placeholder="https://…/v1" />
         </label>
         <label className="md-field">
@@ -101,6 +103,7 @@ export function SettingsDialog() {
         <label className="md-field">
           <span>{t('密钥')}{settings.image.hasKey ? t('（已保存，末四位 {hint}）', { hint: settings.image.keyHint }) : ''}</span>
           <input type="password" autoComplete="off" value={form.apiKey} onChange={e => set('apiKey', e.target.value)} placeholder={settings.image.hasKey ? t('留空表示不修改') : 'sk-…'} />
+          {settings.image.hasKey && form.baseUrl !== settings.image.baseUrl ? <small>{t('更换服务域名后请重新填写密钥。')}</small> : null}
           <small>{t('只保存在这台电脑上，不会写进内容数据，也不会被打包或发给模型。')}</small>
         </label>
         </> : null}
@@ -141,6 +144,10 @@ export function SettingsDialog() {
                   <label className="md-field"><span>{t('质量')}</span><input value={form.quality} onChange={e => set('quality', e.target.value)} placeholder="low / medium / high" /></label>
                 </div>
               )}
+              <div className="md-field-row">
+                <label className="md-field"><span>{t('单张超时（秒）')}</span><input type="number" required min="30" max="3600" value={form.timeoutSeconds} onChange={e => set('timeoutSeconds', e.target.value)} /></label>
+                <label className="md-field"><span>{t('每篇同时画几张')}</span><input type="number" required min="1" max="6" value={form.concurrency} onChange={e => set('concurrency', e.target.value)} /></label>
+              </div>
               <label className="md-field">
                 <span>{t('附加参数（JSON）')}</span>
                 <input value={form.extra} onChange={e => set('extra', e.target.value)} placeholder={form.protocol === 'wan' ? '{"negative_prompt":"人物","prompt_extend":false}' : form.protocol === 'bailian' ? '{"prompt_extend":false,"watermark":false}' : '{"output_format":"jpeg"}'} />
@@ -153,6 +160,15 @@ export function SettingsDialog() {
           </>
         ) : null}
         {sample ? <img className="md-test-sample" src={sample} alt={t('测试图')} /> : null}
+        {settings.automationAvailable && <label className="md-field">
+          <span>{lang() === 'en' ? 'Local tools · CLI / MCP' : '本机外部工具 · CLI / MCP'}</span>
+          <select value={form.automation} onChange={e => set('automation', e.target.value)}>
+            <option value="off">{lang() === 'en' ? 'Off' : '关闭'}</option>
+            <option value="read">{lang() === 'en' ? 'Read only' : '只读'}</option>
+            <option value="write">{lang() === 'en' ? 'Read and write' : '允许读写'}</option>
+          </select>
+          <small>{lang() === 'en' ? 'Restart Harness after saving. Local tools can read all profiles. Write access also allows edits and paid model calls.' : '保存后完全退出并重启 Harness 生效。本机工具可读取所有账号的内容，允许读写还可改稿、排期和调用付费模型。'}</small>
+        </label>}
         <div className="md-version">
           <span>{t('版本')} {version?.current ? `v${version.current}` : '—'}</span>
           {version?.updateAvailable ? <a href={updateUrl(version)} target="_blank" rel="noreferrer">{t('有新版本 ↑ v{version}', { version: version.latest })}</a> : null}

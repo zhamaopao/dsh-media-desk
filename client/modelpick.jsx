@@ -11,7 +11,7 @@ export function ModelButton() {
   const override = useDesk(s => s.settings?.assistant?.model)
   return (
     <button type="button" className="md-open-dock" title={t('助手模型')} onClick={() => setDesk({ modelPickOpen: true })}>
-      <Icon name="spark" size={13} />{override || model || t('助手模型')}
+      <Icon name="spark" size={13} />{model || override || t('助手模型')}
     </button>
   )
 }

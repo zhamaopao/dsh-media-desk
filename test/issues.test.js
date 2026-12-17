@@ -134,39 +134,15 @@ test('#16 再次保存不冲掉文件夹里手改的稿子，标题相同的两�
     const options = { filesDir: join(dir, 'files'), exportDir: join(dir, 'out') }
     const first = { title: '同一个标题', article: '## 开头\n\n第一版。' }
     const saved = await saveProduction(first, options)
-    assert.deepEqual(saved.backups, [])
-    Object.assign(first, { savedPath: saved.path, savedHashes: saved.hashes })
-
-    // 没在外面改过：直接写新的，不留备份
-    first.article = '## 开头\n\n第二版。'
-    const again = await saveProduction(first, options)
-    assert.equal(again.path, saved.path)
-    assert.deepEqual(again.backups, [])
-    assert.deepEqual(await readdir(saved.path), ['脚本.md'])
-    first.savedHashes = again.hashes
-
-    // 在文件夹里手改过：旧文件另存，新稿照常写入
+    // Immutable exports preserve the complete old directory, even after manual edits.
     await writeFile(join(saved.path, '脚本.md'), '我自己改的一段')
-    first.article = '## 开头\n\n第三版。'
-    const third = await saveProduction(first, options)
-    assert.equal(third.backups.length, 1)
-    assert.match(third.backups[0], /^脚本\.手改备份-\d{8}-\d{6}\.md$/)
-    assert.equal(await readFile(join(saved.path, third.backups[0]), 'utf8'), '我自己改的一段')
-    assert.match(await readFile(join(saved.path, '脚本.md'), 'utf8'), /第三版/)
-
-    // 手改的内容和要写的一样，不用备份
-    const same = await saveProduction({ ...first, savedHashes: {} }, options)
-    assert.deepEqual(same.backups, [])
-
-    // 2.7.0 及以前保存的没有指纹，分不清是谁改的，稳妥起见也留一份
-    await writeFile(join(saved.path, '脚本.md'), '老版本存的')
-    assert.equal((await saveProduction({ ...first, savedHashes: undefined }, options)).backups.length, 1)
-
-    // 另一篇标题相同的成稿存到新文件夹
-    const other = await saveProduction({ title: '同一个标题', article: '另一篇。' }, options)
-    assert.equal(other.path, join(dir, 'out', '同一个标题 2'))
-    assert.match(await readFile(join(saved.path, '脚本.md'), 'utf8'), /第三版/)
-    assert.equal((await saveProduction({ title: '同一个标题', article: '第三篇。' }, options)).path, join(dir, 'out', '同一个标题 3'))
+    const again = await saveProduction({ ...first, savedPath: saved.path, article: '第二版' }, options)
+    const other = await saveProduction({ title: first.title, article: '另一篇' }, options)
+    assert.equal(new Set([saved.path, again.path, other.path]).size, 3)
+    assert.equal(await readFile(join(saved.path, '脚本.md'), 'utf8'), '我自己改的一段')
+    assert.match(await readFile(join(again.path, '脚本.md'), 'utf8'), /第二版/)
+    assert.match(await readFile(join(other.path, '脚本.md'), 'utf8'), /另一篇/)
+    assert.deepEqual((await readdir(saved.path)).sort(), ['manifest.json', '脚本.md'])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -191,17 +167,56 @@ test('#15 一篇内容有导入的累计数据时，手动再录的不重复计�
     ],
   }
   const data = computeInsights(state)
-  assert.equal(data.views, 175)
-  assert.deepEqual(data.top.map(row => [row.id, row.views]), [['a', 120], ['b', 50]])
-  assert.deepEqual(data.platforms.map(row => [row.platform, row.views]), [['抖音', 120], ['公众号', 55]])
-  assert.equal(data.daily.reduce((total, day) => total + day.views, 0), 175)
+  assert.equal(data.legacy.views, 175)
+  assert.equal(data.views, 140)
+  assert.deepEqual(data.top.map(row => [row.id, row.views]), [['a', 120], ['b', 20]])
+  assert.deepEqual(data.platforms.map(row => [row.platform, row.views]), [['抖音', 120], ['公众号', 20]])
+  assert.equal(data.daily.length, 0)
   assert.equal(data.imported, true)
   assert.equal(data.skipped, 1)
   assert.doesNotThrow(() => proposeRules(state))
 
   // 没有导入数据时和原来一样全部相加
   const manual = computeInsights({ ...state, metrics: state.metrics.filter(row => !row.externalId) })
-  assert.equal(manual.views, 155)
+  assert.equal(manual.legacy.views, 155)
+  assert.equal(manual.views, 120)
   assert.equal(manual.imported, false)
-  assert.equal(manual.skipped, 0)
+  assert.equal(manual.skipped, 1)
+})
+
+test('通用生图：直接返回任务号，查询排队及临时错误后下载数组中的图片地址，只提交一次', async () => {
+  const seen = []
+  let polls = 0
+  const fetchImpl = async (url, init) => {
+    seen.push(String(url))
+    if (init.method === 'POST') return Response.json({ code: 200, data: [{ task_id: 'task_123', status: 'submitted' }] })
+    if (String(url).includes('/tasks/')) {
+      assert.equal(String(url), GATEWAY.baseUrl + '/tasks/task_123')
+      assert.equal(init.headers.authorization, 'Bearer ' + GATEWAY.apiKey)
+      polls++
+      if (polls === 1) return new Response('busy', { status: 503 })
+      if (polls === 2) return Response.json({ data: { status: 'processing' } })
+      return Response.json({ data: { status: 'completed', result: { images: [{ url: ['https://93.184.216.34/image.png'] }] } } })
+    }
+    assert.equal(init.headers?.authorization, undefined)
+    return new Response(PNG)
+  }
+  const result = await generateImage(GATEWAY, 'paper boat', { fetchImpl, pollIntervalMs: 0 })
+  assert.deepEqual(result.buffer, PNG)
+  assert.equal(seen.filter(url => url.endsWith('/generations')).length, 1)
+  assert.equal(polls, 3)
+})
+
+test('通用生图：任务报错、空结果、查询失败和非法编号都不重复提交，也不返回密钥', async () => {
+  for (const id of ['failed', 'completed', 'network', '../outside']) {
+    let submissions = 0
+    const fetchImpl = async (url, init) => {
+      if (init.method === 'POST') { submissions++; return Response.json({ task_id: id }) }
+      if (id === 'network') throw new TypeError('offline')
+      assert.ok(!String(url).includes('outside'))
+      return Response.json({ data: { status: id, error: { message: GATEWAY.apiKey } } })
+    }
+    await assert.rejects(generateImage(GATEWAY, 'test', { fetchImpl, pollIntervalMs: 0 }), error => error.permanent && !error.message.includes(GATEWAY.apiKey))
+    assert.equal(submissions, 1)
+  }
 })

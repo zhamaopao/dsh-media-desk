@@ -1,7 +1,7 @@
 // 版本提示：问 Host 有没有新版本，有就在顶栏和设置里显出来。
 import React from 'react'
 
-const NPM_URL = 'https://www.npmjs.com/package/dsh-media-desk'
+const INSTALL_URL = 'https://github.com/woniuniuniu/dsh-media-desk#readme'
 const CACHE_TTL_MS = 60 * 60 * 1000
 const RETRY_MS = 30 * 1000
 const RETRY_MAX = 5
@@ -55,7 +55,7 @@ export function useVersionInfo() {
   return info
 }
 
-/** 有新版本时给 npm 页面，那儿写着升级命令；没有就返回 null。 */
+/** 有新版本时给 项目页面，那儿写着升级命令；没有就返回 null。 */
 export function updateUrl(info) {
-  return info?.updateAvailable ? NPM_URL : null
+  return info?.updateAvailable ? INSTALL_URL : null
 }

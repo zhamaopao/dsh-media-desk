@@ -9,7 +9,8 @@ import { activeStyle, normalizeStyle, stylePrompts, styleToVoice } from '../src/
 import { articlePrompts, planPrompts } from '../src/ai.js'
 import { mergedMaterial } from '../src/ai.js'
 import { migrateState } from '../src/seed.js'
-import plugin, { authorizeRequest, isCrossSiteWriteAllowed, requestRejection } from '../src/host.js'
+import plugin, { authorizeRequest, isCrossSiteWriteAllowed, requestRejection, sendFile } from '../src/host.js'
+import { Writable } from 'node:stream'
 import { localIntent, parseWhen } from '../src/intents.js'
 import { computeInsights, exportSkill, proposeRules } from '../src/learn.js'
 import { applyOps } from '../src/ops.js'
@@ -157,10 +158,13 @@ test('proposeRules 没有数据时不提案', () => {
   assert.equal(proposeRules(state).length, 0)
 })
 
-test('computeInsights 汇总与逐日数据一致', () => {
+test('computeInsights 演示累计快照与独立平台汇总一致，跨日差值不冒充每日新增', () => {
   const state = seed()
   const data = computeInsights(state)
-  assert.equal(data.daily.reduce((a, b) => a + b.views, 0), data.views)
+  assert.equal(data.top.reduce((a, b) => a + b.views, 0), data.views)
+  assert.ok(data.daily.every(row => row.views === null && row.partial))
+  assert.ok(data.timeline.reasons['cross-day'] > 0)
+  assert.ok(state.metrics.every(row => row.semantics === 'cumulative' && row.source === 'demo'))
   assert.equal(data.platforms.reduce((a, b) => a + b.views, 0), data.views)
 })
 
@@ -174,14 +178,12 @@ test('requestRejection 没有鉴权服务时拒绝，有服务时听它的', () 
   assert.equal(seen.headers, req.headers)
 })
 
-test('requestRejection 0.3.0 admit 双轨：rejection 透传、peer 放行、无服务仍拒', () => {
+test('requestRejection 0.3.0 admit 双轨：上游 2.9.0 起废弃 admit 兜底（宿主认证唯一可信），仅 requestRejection 轨保留', () => {
   const req = { headers: { cookie: 'x' } }
-  // 0.3.0：connection.admit 返回 {rejection: 401|403} → 透传
-  assert.equal(requestRejection({ get: () => ({ admit: () => ({ rejection: 401 }) }) }, req), 401)
-  assert.equal(requestRejection({ get: () => ({ admit: () => ({ rejection: 403 }) }) }, req), 403)
-  // admit 返回 {peer} → 放行
-  assert.equal(requestRejection({ get: () => ({ admit: () => ({ peer: {} }) }) }, req), undefined)
-  // 两个方法都没有 → 拒
+  // 0.2.x：connection.requestRejection 存在 → 透传（fork 兼容轨）
+  assert.equal(requestRejection({ get: () => ({ requestRejection: () => 401 }) }, req), 401)
+  // admit-only 形态已废弃：绝不二次鉴权，无 peer 直接 403（上游 2.9.0 契约，test:357 同语义）
+  assert.equal(requestRejection({ get: () => ({ admit: () => ({ rejection: 401 }) }) }, req), 403)
   assert.equal(requestRejection({ get: () => ({}) }, req), 403)
 })
 
@@ -195,11 +197,10 @@ test('authorizeRequest：owner peer 放行，非 owner（含缺 principal）一�
   assert.equal(authorizeRequest(legacy, req, { principal: {} }), 403)
   assert.equal(authorizeRequest(legacy, req, { principal: undefined }), 403)
   assert.equal(authorizeRequest(legacy, req, {}), 403)
-  // 无 peer：与 requestRejection 逐字一致（requestRejection 透传 / admit 双轨 / 无服务拒绝）
+  // 无 peer：与 requestRejection 逐字一致（requestRejection 透传 / admit 已废弃 / 无服务拒绝）
   assert.equal(authorizeRequest({ get: () => ({ requestRejection: () => 401 }) }, req), 401)
   assert.equal(authorizeRequest(legacy, req), undefined)
   assert.equal(authorizeRequest({ get: () => ({ admit: () => ({ rejection: 403 }) }) }, req), 403)
-  assert.equal(authorizeRequest({ get: () => ({ admit: () => ({ peer: {} }) }) }, req), undefined)
   assert.equal(authorizeRequest({ get: () => undefined }, req), 403)
 })
 
@@ -350,6 +351,17 @@ test('plugin.apply 接线：owner peer 放行、非 owner 403、无 peer 走旧�
   })
 })
 
+test('新版只接受宿主已认证的 peer，凭据失效或缺失时拒绝', () => {
+  const req = { headers: { cookie: 'x' } }
+  const ctx = { get: () => ({ admit: () => assert.fail('不要二次鉴权') }) }
+  const controller = new AbortController()
+  const peer = { signal: controller.signal }
+  assert.equal(requestRejection(ctx, req), 403)
+  assert.equal(requestRejection(ctx, req, peer), undefined)
+  controller.abort()
+  assert.equal(requestRejection(ctx, req, peer), 401)
+})
+
 test('exportSkill 不导出示例规则和示例人物', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'media-desk-skill-'))
   try {
@@ -433,7 +445,7 @@ test('Settings 权限 600，密钥不外泄，空密钥不覆盖', async () => {
   try {
     const settings = new Settings(dir)
     await settings.update({ image: { baseUrl: 'https://x.example/v1/images/generations/', model: 'm', apiKey: 'sk-abcdefgh1234' }, imageCount: 99 })
-    assert.equal((await stat(join(dir, 'settings.json'))).mode & 0o777, 0o600)
+    if (process.platform !== 'win32') assert.equal((await stat(join(dir, 'settings.json'))).mode & 0o777, 0o600)
     const open = publicSettings(await settings.read())
     assert.equal(open.image.baseUrl, 'https://x.example/v1')
     assert.equal(open.image.keyHint, '1234')
@@ -798,7 +810,8 @@ test('Producer 关闭生图时只写文字，资产全部 skipped，之后可以
 
     // 之后想补画某一张，仍然可以单独发起
     await producer.regenerate('seed_2', 'cover')
-    await new Promise(r => setTimeout(r, 40))
+    for (let i = 0; i < 200 && producer.anyAssetActive('seed_2'); i++) await new Promise(r => setTimeout(r, 5))
+    assert.equal(producer.anyAssetActive('seed_2'), false)
     p = (await store.read()).items.find(i => i.id === 'seed_2').production
     assert.equal(p.cover.status, 'done')
     assert.equal(generated, 1)
@@ -906,7 +919,12 @@ test('Producer 一张图失败不影响其他，可以单独重画', async () =>
     assert.equal(p.shots[1].status, 'done')
     fail = false
     await producer.regenerate('seed_2', 'shot:0')
-    await new Promise(r => setTimeout(r, 40))
+    // Windows 实测：固定 40ms 可能早于异步写盘完成，rmdir 会 ENOTEMPTY——轮询到状态 done 为止
+    for (let i = 0; i < 200; i += 1) {
+      p = (await store.read()).items.find(i => i.id === 'seed_2').production
+      if (p.shots[0].status === 'done') break
+      await new Promise(r => setTimeout(r, 10))
+    }
     p = (await store.read()).items.find(i => i.id === 'seed_2').production
     assert.equal(p.shots[0].status, 'done')
     await assert.rejects(producer.regenerate('seed_2', '../x'), /目标无效/)
@@ -1000,6 +1018,19 @@ test('chatPrompts 只有成稿完成时才把成稿交给模型', () => {
   assert.doesNotMatch(chatPrompts(state, 'x', { focusId: item.id }).user, /<production>/)
 })
 
+test('chatPrompts 把读到的网页正文交给模型，并说明链接已读', () => {
+  const state = seed()
+  const plain = chatPrompts(state, '你好', {})
+  assert.doesNotMatch(plain.user, /<pages>/)
+  assert.doesNotMatch(plain.system, /没有联网/)
+  const pages = [{ url: 'https://example.com/a', title: '一篇文章', text: '这段是正文。' }]
+  const prompts = chatPrompts(state, '看看这个 https://example.com/a', { pages })
+  assert.match(prompts.user, /<pages>.*这段是正文/)
+  assert.match(prompts.system, /不要说「读不到」/)
+  const failed = chatPrompts(state, '看看这个', { pages: [{ url: 'https://example.com/b', title: null, text: '', error: '页面返回 403' }] })
+  assert.match(failed.user, /页面返回 403/)
+})
+
 test('saveProduction 写出文章、脚本和素材，标题里的路径字符被清掉', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'media-desk-save-'))
   try {
@@ -1014,23 +1045,25 @@ test('saveProduction 写出文章、脚本和素材，标题里的路径字符�
     p.shots[0].src = 'media-desk/assets/../../secret.jpg'
     p.shots[0].voice = '带|竖线'
     const saved = await saveProduction(p, { filesDir, exportDir: join(dir, 'out'), videoCover: Buffer.from([0xff, 0xd8, 0xff]) })
-    assert.equal(saved.path, join(dir, 'out', '危险 标题 测试'))
+    assert.ok(saved.path.startsWith(join(dir, 'out', '危险 标题 测试--unversioned--')))
     const names = await readdir(saved.path)
-    assert.deepEqual(names.sort(), ['分镜脚本.md', '封面原图.jpg', '视频封面.jpg', '脚本.md', '配图1.jpg'].sort())
+    assert.deepEqual(names.sort(), ['manifest.json', '分镜脚本.md', '封面原图.jpg', '视频封面.jpg', '脚本.md', '配图1.jpg'].sort())
     const article = await readFile(join(saved.path, '脚本.md'), 'utf8')
     assert.match(article, /^# \.\.\/危险/)
         assert.match(article, /这里要改。\n\n!\[图\]\(配图1\.jpg\)/)
     assert.match(await readFile(join(saved.path, '分镜脚本.md'), 'utf8'), /带｜竖线/)
-    // 再存一次写回同一个文件夹
+    // 每次保存都创建新目录，保留旧目录中的用户修改。
     p.savedPath = saved.path
-    assert.equal((await saveProduction({ ...p, title: '改名了' }, { filesDir, exportDir: join(dir, 'out') })).path, saved.path)
+    await writeFile(join(saved.path, '脚本.md'), 'USER EDIT')
+    assert.notEqual((await saveProduction({ ...p, title: '改名了' }, { filesDir, exportDir: join(dir, 'out') })).path, saved.path)
+    assert.equal(await readFile(join(saved.path, '脚本.md'), 'utf8'), 'USER EDIT')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
 })
 
 test('resolveExportDir 展开 ~，空值用默认位置', () => {
-  assert.match(resolveExportDir(''), /Documents\/自媒体工作台$/)
+  assert.match(resolveExportDir(''), /Documents[\\/]自媒体工作台$/)
   assert.ok(!resolveExportDir('~/x').startsWith('~'))
   assert.equal(resolveExportDir('/tmp/x'), '/tmp/x')
 })
@@ -1116,6 +1149,28 @@ test('harvestText 抽出正文，去掉脚本和导航', async () => {
   assert.match(text, /第二段&正文/)
   assert.doesNotMatch(text, /导航|var a/)
   await assert.rejects(harvestText('http://127.0.0.1/x'), /本机|内网/)
+})
+
+test('harvestText 优先取主内容容器，丢掉页面其余部分', async () => {
+  const body = '正文第一句，讲的是穿戴式香水这件小事。'.repeat(14)
+  const page = `<html><head><title>文章</title></head><body>
+    <div class="sidebar">侧边栏里的推荐位，不该进正文。</div>
+    <div class="rich_media_content" id="js_content"><p>${body}</p><p>结尾一句。</p></div>
+    <div class="footer">页脚里的版权和关注引导，不该进正文。</div>
+  </body></html>`
+  const { text } = await harvestText('https://93.184.216.34/a', async () => new Response(page, { headers: { 'content-type': 'text/html' } }))
+  assert.match(text, /正文第一句/)
+  assert.match(text, /结尾一句/)
+  assert.doesNotMatch(text, /侧边栏|页脚/)
+})
+
+test('harvestText 页面被截断、脚本没有结尾标签时也不漏出代码', async () => {
+  const body = '这是一段正文内容，讲得足够长，能留下来。'.repeat(5)
+  // 模拟截断：<script> 开了没有 </script>，真实平台的大页面就是这样
+  const page = `<html><body><div id="js_content"><p>${body}</p></div><script type="text/javascript">if (!window.console) window.console = { log: function() {} }; var el = document.getElementById('x');`
+  const { text } = await harvestText('https://93.184.216.34/a', async () => new Response(page, { headers: { 'content-type': 'text/html' } }))
+  assert.match(text, /这是一段正文内容/)
+  assert.doesNotMatch(text, /window\.console|getElementById|function/)
 })
 
 test('applyRevision 能改封面大字', () => {
@@ -1239,21 +1294,21 @@ test('Monid：花费累加，资料失败不影响内容，预算拦截和没装
   assert.deepEqual(await monidStatus(async () => ({ balance: { value: 1.5, currency: 'USD' } })), { state: 'ready', balance: { value: 1.5, currency: 'USD' } })
 })
 
-test('Monid：重复导入只更新数字，示例数据退出统计，没有播放量时按互动排序', async () => {
+test('Monid：重复导入保留累计快照，示例数据退出统计，没有播放量时按互动排序', async () => {
   const { importPosts, normalizePosts, postsToMaterial } = await import('../src/monid.js')
   const { computeInsights } = await import('../src/learn.js')
   const posts = normalizePosts('小红书', xhsOutput)
   const draft = { items: [{ id: 's', title: '示例', status: 'published', sample: true }], metrics: [{ id: 'sm', itemId: 's', platform: '抖音', date: '2026-01-01T00:00:00Z', views: 9999, likes: 1, sample: true }], accounts: [{ id: 'sa', followers: 500, sample: true }] }
   const account = { platform: '小红书', id: 'x', url: 'https://www.xiaohongshu.com/user/profile/x' }
-  const first = importPosts(draft, { account, profile: { nickname: '我', followers: 100 }, posts })
+  const first = importPosts(draft, { account, profile: { nickname: '我', followers: 100 }, posts, now: '2026-01-01T08:00:00Z' })
   assert.deepEqual(first, { added: 1, updated: 0 })
   const item = draft.items.find(row => row.imported)
   item.title = '我改过的标题'
-  const second = importPosts(draft, { account, profile: { nickname: '我', followers: 120 }, posts: [{ ...posts[0], likes: 50 }] })
+  const second = importPosts(draft, { account, profile: { nickname: '我', followers: 120 }, posts: [{ ...posts[0], likes: 50 }], now: '2026-01-01T09:00:00Z' })
   assert.deepEqual(second, { added: 0, updated: 1 })
   assert.equal(draft.items.filter(row => row.imported).length, 1)
   assert.equal(item.title, '我改过的标题')
-  assert.equal(draft.metrics.filter(row => row.externalId).length, 1)
+  assert.equal(draft.metrics.filter(row => row.externalId).length, 2)
   assert.equal(draft.accounts.filter(row => row.externalId).length, 1)
   const insights = computeInsights(draft)
   assert.equal(insights.hasSample, false)
@@ -2339,6 +2394,33 @@ test('T10 Producer 规则模式：模型守规则只给 2 镜时，不用 fallba
   }
 })
 
+test('成稿并发：同一篇同时点两次只跑一条线，每张图只画一遍', async () => {
+  let draws = 0
+  const callText = async ({ system }) => {
+    if (isPlan(system)) return { text: PLAN, model: 'deepseek' }
+    return { text: '# 标题\n\n## 第一节\n正文', model: 'deepseek' }
+  }
+  const generate = async () => {
+    draws += 1
+    await new Promise(r => setTimeout(r, 5))
+    return { buffer: PNG, ext: '.png' }
+  }
+  const { dir, store, producer } = await producerFixture({ callText, generate })
+  try {
+    // 不 await：两个请求同时到达
+    const [a, b] = await Promise.all([producer.start('seed_2'), producer.start('seed_2')])
+    assert.equal([a, b].filter(Boolean).length, 1, '只该有一次真的开始')
+    await waitDone(producer, 'seed_2')
+    // 1 张封面 + 1 张配图 + 2 格分镜
+    assert.equal(draws, 4)
+    const p = (await store.read()).items.find(i => i.id === 'seed_2').production
+    assert.equal(p.status, 'done')
+    assert.ok(p.shots.every(s => s.status === 'done'))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('T10 planPrompts 模板无规则：只加 mode 判定；无模板无规则：与现状完全一致（回归）', () => {
   const item = state1Item()
   // 模板标记但 shotRule 坏 JSON：回落通用分镜行为，mode 判定仍在
@@ -2411,4 +2493,423 @@ test('T10 STYLE_FIELDS：update_style 带 shotRule 落库读回', () => {
   assert.equal(state.styles.find(s => s.id === id).shotRule, T10_RULE, 'add_style 落库')
   applyOps(state, [{ op: 'update_style', id, shotRule: '{"single":{"shots":[]}}' }])
   assert.equal(state.styles.find(s => s.id === id).shotRule, '{"single":{"shots":[]}}', 'update_style 覆盖')
+})
+
+test('成稿并发：找不到灵感时把位置还回去，之后还能正常开始', async () => {
+  const callText = async ({ system }) => (isPlan(system) ? { text: PLAN, model: 'deepseek' } : { text: '# 标题\n\n正文', model: 'deepseek' })
+  const { dir, producer } = await producerFixture({ callText, generate: async () => ({ buffer: PNG, ext: '.png' }) })
+  try {
+    await assert.rejects(() => producer.start('不存在'), /找不到这条灵感/)
+    assert.equal(producer.isRunning('不存在'), false)
+    assert.equal(await producer.start('seed_2'), true)
+    await waitDone(producer, 'seed_2')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('成稿并发：重新成稿后，上一轮迟到的落盘不会盖住新稿', async () => {
+  const callText = async ({ system }) => (isPlan(system) ? { text: PLAN, model: 'deepseek' } : { text: '# 标题\n\n## 第一节\n正文', model: 'deepseek' })
+  // 第一轮故意慢，好让第二轮插进来
+  let slow = true
+  const generate = async () => {
+    if (slow) await new Promise(r => setTimeout(r, 30))
+    return { buffer: PNG, ext: '.png' }
+  }
+  const { dir, store, producer } = await producerFixture({ callText, generate })
+  try {
+    await producer.start('seed_2')
+    // 等策划案落盘、图片开始画，再取消并开新一轮
+    for (let i = 0; i < 40 && !producer.isRunning('seed_2'); i += 1) await new Promise(r => setTimeout(r, 5))
+    await producer.cancel('seed_2')
+    await waitDone(producer, 'seed_2')
+    slow = false
+    await producer.start('seed_2')
+    await waitDone(producer, 'seed_2')
+    const p = (await store.read()).items.find(i => i.id === 'seed_2').production
+    assert.equal(p.status, 'done')
+    // 新一轮的图都齐全，旧一轮即使迟到也不该把状态改回 running/pending
+    assert.ok(p.cover.status === 'done')
+    assert.ok(p.shots.every(s => s.status === 'done'))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('单张重画：能取消，成稿期间重复点不会重复画', async () => {
+  let draws = 0
+  let release = null
+  const callText = async ({ system }) => (isPlan(system) ? { text: PLAN, model: 'deepseek' } : { text: '# 标题\n\n## 第一节\n正文', model: 'deepseek' })
+  const generate = async (_image, _prompt, { signal } = {}) => {
+    draws += 1
+    if (draws <= 4) return { buffer: PNG, ext: '.png' }
+    await new Promise((resolve, reject) => {
+      release = resolve
+      signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true })
+    })
+    return { buffer: PNG, ext: '.png' }
+  }
+  const { dir, store, producer } = await producerFixture({ callText, generate })
+  try {
+    await producer.start('seed_2')
+    await waitDone(producer, 'seed_2')
+    const before = draws
+    // 成稿跑完后单张重画：先起一张，再点一次应该被挡住
+    const first = producer.regenerate('seed_2', 'cover')
+    const second = producer.regenerate('seed_2', 'cover')
+    await Promise.all([first, second])
+    for (let i = 0; i < 100 && !release; i++) await new Promise(r => setTimeout(r, 5))
+    assert.ok(release)
+    await producer.cancel('seed_2')
+    release()
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(draws, before + 1, '同一张同时只该画一次')
+    assert.equal(producer.anyAssetActive('seed_2'), false)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+test('Store：写盘失败时内存态退回原样，撤销栈里不留半成品', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-'))
+  try {
+    const store = new Store(dir)
+    const before = (await store.read()).items.length
+    // 让 persist 失败：把临时文件的位置占成一个目录
+    const { mkdir } = await import('node:fs/promises')
+    const blocker = join(dir, `state.json.${process.pid}.tmp`)
+    await mkdir(blocker, { recursive: true })
+    await assert.rejects(() => store.mutate('加一条', (s) => { applyOps(s, [{ op: 'add_item', title: '写到一半' }]); return s }))
+    await rm(blocker, { recursive: true, force: true })
+    // 内存态和磁盘都没被污染
+    assert.equal((await store.read()).items.length, before)
+    assert.equal((await store.read()).items.some(i => i.title === '写到一半'), false)
+    // 撤销栈里也没有这一步
+    assert.equal(await store.undoLast(), null)
+    // 之后的写入照常
+    await store.mutate('再加一条', (s) => { applyOps(s, [{ op: 'add_item', title: '正常的' }]); return s })
+    assert.equal((await store.read()).items[0].title, '正常的')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Store：state.json 坏了不卡死，自动从上一份快照恢复并留下坏文件', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-'))
+  try {
+    const store = new Store(dir)
+    await store.read()
+    await store.mutate('加一条', (s) => { applyOps(s, [{ op: 'add_item', title: '恢复后应该在' }]); return s })
+    const { readFile, writeFile, readdir } = await import('node:fs/promises')
+    await store.mutate('另一条', s => applyOps(s, [{ op: 'add_item', title: '最新' }]))
+    // 磁盘上现在有一份 state.json 和一份 .bak（上一次写入前的）
+    await writeFile(join(dir, 'state.json'), '{"items": [坏掉的')
+    const fresh = new Store(dir)
+    const state = await fresh.read()
+    // 能读，不清空：从 .bak 里捡回了上一份能读的状态
+    assert.ok(Array.isArray(state.items) && state.items.length > 0, '应该从快照恢复出一份能用的状态')
+    assert.equal(state.items[0].title, '恢复后应该在')
+    assert.equal(JSON.parse(await readFile(join(dir, 'state.json.bak'), 'utf8')).items[0].title, '恢复后应该在')
+    // 坏文件留了现场
+    const files = await readdir(dir)
+    assert.ok(files.some(name => name.startsWith('state.json.corrupt-')), '坏文件应该留档')
+    // 读完之后文件是好的，再开一个新 Store 也读得动
+    JSON.parse(await readFile(join(dir, 'state.json'), 'utf8'))
+    assert.ok((await new Store(dir).read()).items.length > 0)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Store：第一次启动就没有 state.json 时会新建一份示例', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-'))
+  try {
+    const store = new Store(dir)
+    const state = await store.read()
+    assert.ok(state.items.length > 0)
+    JSON.parse(await readFile(join(dir, 'state.json'), 'utf8'))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Store：坏文件且没有快照时，也照样能打开工作台', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-'))
+  try {
+    const { rm: remove } = await import('node:fs/promises')
+    await remove(join(dir, 'state.json'), { force: true })
+    await remove(join(dir, 'state.json.bak'), { force: true })
+    const { writeFile } = await import('node:fs/promises')
+    await writeFile(join(dir, 'state.json'), '不是 JSON')
+    const state = await new Store(dir).read()
+    assert.ok(state.items.length > 0, '应该给一份全新的示例状态，而不是抛错')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+test('抓取失败给的是 4xx，不是 500：链接打不开不等于工作台坏了', async () => {
+  const cases = [
+    ['ftp://example.com/a', /只支持 http/],
+    ['http://127.0.0.1/x', /本机|内网/],
+    ['http://localhost/x', /本机/],
+  ]
+  for (const [url, pattern] of cases) {
+    await assert.rejects(assertPublicUrl(url), (err) => {
+      assert.match(err.message, pattern)
+      assert.equal(err.status, 400, url + ' 应该是 400')
+      return true
+    })
+  }
+  // 对方页面返回 404：说人话，也是 400
+  await assert.rejects(
+    harvestText('https://93.184.216.34/a', async () => new Response('nope', { status: 404, headers: { 'content-type': 'text/html' } })),
+    (err) => { assert.match(err.message, /404/); assert.equal(err.status, 400); return true },
+  )
+  // 链接过去不是网页（比如图片）：同样 400
+  await assert.rejects(
+    harvestText('https://93.184.216.34/a', async () => new Response('img', { headers: { 'content-type': 'image/png' } })),
+    (err) => { assert.match(err.message, /不是网页/); assert.equal(err.status, 400); return true },
+  )
+})
+test('改稿回执跟着体裁走：文章说文章，脚本说脚本', () => {
+  const production = { format: 'article', title: 'T', article: '第一段。第二段。' }
+  const a = applyRevision(production, { article: '全新的正文。' })
+  assert.ok(a.receipts.includes('重写了文章'), a.receipts.join('|'))
+  assert.ok(!a.receipts.includes('重写了脚本'))
+  // 每一次都用一份新的成稿：applyRevision 是就地修改的
+  const fresh = () => ({ format: 'article', title: 'T', article: '第一段。第二段。' })
+  const b = applyRevision(fresh(), { edits: [{ find: '第一段', replace: '开头' }] })
+  assert.ok(b.receipts.includes('改了文章的 1 处'), b.receipts.join('|'))
+  const c = applyRevision(fresh(), { edits: [{ find: '不存在', replace: 'x' }] })
+  assert.match(c.errors[0], /文章里没找到/)
+  // 脚本体裁保持原来的说法
+  const script = { format: 'script', title: 'T', article: '第一句。' }
+  assert.ok(applyRevision(script, { article: '新的一句。' }).receipts.includes('重写了脚本'))
+  // 没写体裁的老数据按脚本处理
+  assert.ok(applyRevision({ title: 'T', article: '旧' }, { article: '新' }).receipts.includes('重写了脚本'))
+})
+test('设置文件坏了不至于连累工作台：按默认值继续，并留下现场', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-set-'))
+  try {
+    const { writeFile, readdir } = await import('node:fs/promises')
+    const settings = new Settings(dir)
+    await settings.update({ imageCount: 3 })
+    await writeFile(join(dir, 'settings.json'), '{坏掉的')
+    const fresh = new Settings(dir)
+    const value = await fresh.read()
+    assert.equal(value.imageCount, 2, '坏文件按默认值来')
+    assert.equal(value.image.apiKey, '')
+    const files = await readdir(dir)
+    assert.ok(files.some(name => name.startsWith('settings.json.corrupt-')), '坏文件应该留档')
+    // 之后还能正常保存
+    await fresh.update({ imageCount: 4 })
+    assert.equal((await new Settings(dir).read()).imageCount, 4)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+test('英文词典：同一个中文原文不会在两个文件里给出不同译法（否则谁在后面谁生效，静默走样）', async () => {
+  const { CORE } = await import('../client/en/core.js')
+  const { PAGES } = await import('../client/en/pages.js')
+  const { STUDIO } = await import('../client/en/studio.js')
+  const owner = new Map()
+  const clashes = []
+  for (const [name, table] of Object.entries({ CORE, PAGES, STUDIO })) {
+    for (const [key, value] of Object.entries(table)) {
+      const seen = owner.get(key)
+      if (seen && seen.value !== value) clashes.push(`${key}：${seen.table} 是 ${seen.value}，${name} 是 ${value}`)
+      else if (!seen) owner.set(key, { table: name, value })
+    }
+  }
+  assert.deepEqual(clashes, [], '同一个 key 有两种译法')
+})
+
+test('英文词典：新加的界面文字都有译文', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs')
+  const { EN } = await import('../src/en.js')
+  const { CORE } = await import('../client/en/core.js')
+  const { PAGES } = await import('../client/en/pages.js')
+  const { STUDIO } = await import('../client/en/studio.js')
+  const { ACCOUNTS } = await import('../client/en/accounts.js')
+  const client = new Set([...Object.keys(ACCOUNTS), ...Object.keys(CORE), ...Object.keys(PAGES), ...Object.keys(STUDIO)])
+  // 界面上成句的中文，至少要能查到译文（纯符号和单字标签放行）
+  const missing = []
+  for (const file of ['client/index.jsx', 'client/chat.jsx', 'client/canvas.jsx', 'client/content.jsx', 'client/schedule.jsx', 'client/insights.jsx', 'client/style.jsx', 'client/studio.jsx', 'client/ui.jsx']) {
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+    // 多行文案在源码里是真实换行，对照表里写的是 \n 转义，比较前先统一
+    for (const raw of source.matchAll(/\bt\('([^']{2,})'/g)) {
+      const key = raw[1].replace(/\\n/g, '\n')
+      if (!/[\u4e00-\u9fff]/.test(key)) continue
+      if (!client.has(key)) missing.push(`${file}: ${key}`)
+    }
+  }
+  assert.deepEqual(missing, [], '这些界面文字没有英文译文')
+  assert.ok(Object.keys(EN).length > 150)
+})
+
+test('sendFile: 读文件中途出错不会让进程崩溃，响应被销毁', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'md-send-'))
+  try {
+    // 目录名带 .png：stat 成功，但 createReadStream 读取时抛 EISDIR。
+    const file = join(dir, 'broken.png')
+    await mkdir(file)
+    const headers = {}
+    const res = new Writable({ write(_c, _e, cb) { cb() } })
+    res.setHeader = (k, v) => { headers[k] = v }
+    const closed = new Promise((resolve) => res.once('close', resolve))
+    await sendFile({ headers: {}, method: 'GET' }, res, file)
+    await closed
+    assert.equal(res.destroyed, true)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('1214 显示官方版本，调用沿用滚动 ID，第三方路由不改名', async () => {
+  const { modelLabel, callModel, setAssistantModel } = await import('../src/ai.js')
+  assert.match(modelLabel('deepseek-account', 'deepseek-flash'), /1214/)
+  assert.equal(modelLabel('custom', 'deepseek-flash', 'Pinned'), 'Pinned')
+  const route = { provider: 'deepseek-official', model: 'deepseek-flash' }
+  const llm = {
+    async prepareCall(config) {
+      assert.deepEqual(config, { ...route, maxTokens: 4000 })
+      return { config, async *stream(req) {
+        assert.equal(req.model, 'deepseek-flash')
+        yield { type: 'text-delta', text: 'ok' }
+      } }
+    },
+  }
+  const ctx = { get: key => key === 'llm' ? llm : { currentSelection: () => route } }
+  try {
+    for (const choice of [null, route]) {
+      setAssistantModel(choice)
+      const result = await callModel(ctx, { system: 'test', user: 'test' })
+      assert.match(result.model, /1214/)
+      assert.equal(result.text, 'ok')
+    }
+  } finally { setAssistantModel(null) }
+})
+
+test('子灵感按行保存，平台副本继承素材但不覆盖成稿、排期或导出目录', () => {
+  const state = seed()
+  const item = state.items[0]
+  const subIdeas = '轻音乐\n淡出'
+  item.production = { article: '原稿', savedPath: '/original' }
+  const { errors } = applyOps(state, [
+    { op: 'update_item', id: item.id, subIdeas, platform: '小红书' },
+    { op: 'platform_copy', id: item.id, platform: 'YouTube' },
+  ])
+  assert.deepEqual(errors, [])
+  const copy = state.items[0]
+  assert.notEqual(copy.id, item.id)
+  assert.equal(copy.subIdeas, subIdeas)
+  assert.equal(copy.production, undefined)
+  assert.equal(copy.scheduledAt, undefined)
+  assert.equal(item.production.article, '原稿')
+  for (const p of [planPrompts(state, copy, {}), articlePrompts(state, copy, '')]) {
+    assert.match(p.user, /YouTube/)
+    assert.match(p.user, /淡出/)
+  }
+  applyOps(state, [{ op: 'update_item', id: copy.id, subIdeas: '' }])
+  assert.equal(copy.subIdeas, '')
+  assert.equal(item.subIdeas, subIdeas)
+  assert.equal(applyOps(state, [{ op: 'platform_copy', id: item.id, platform: 'x_invalid' }]).errors.length, 1)
+})
+
+test('慢速生图：设置持久化并限制范围，排队时遵守单篇并发上限', async () => {
+  let current = 0, peak = 0, draws = 0
+  const callText = async ({ system }) => ({ text: isPlan(system) ? PLAN : '文章', model: 'test' })
+  const generate = async () => {
+    draws++
+    peak = Math.max(peak, ++current)
+    await new Promise(r => setTimeout(r, 5))
+    current--
+    return { buffer: PNG, ext: '.png' }
+  }
+  const { dir, settings, producer } = await producerFixture({ callText, generate })
+  try {
+    assert.equal((await settings.read()).image.timeoutSeconds, 300)
+    await settings.update({ image: { concurrency: 0, timeoutSeconds: 9999 } })
+    const { image } = await new Settings(dir).read()
+    assert.equal(image.concurrency, 1)
+    assert.equal(image.timeoutSeconds, 3600)
+    await producer.start('seed_2')
+    await waitDone(producer, 'seed_2')
+    assert.equal(peak, 1)
+    assert.equal(draws, 4)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('慢速生图：超时不重复提交', async () => {
+  for (const error of [new DOMException('timeout', 'TimeoutError'), new TypeError('fetch', { cause: { code: 'UND_ERR_HEADERS_TIMEOUT' } })]) {
+    let count = 0
+    await assert.rejects(generateImage({ baseUrl: 'http://localhost', timeoutSeconds: 900 }, 'test', {
+      fetchImpl: async () => { count++; throw error },
+    }), /超时/)
+    assert.equal(count, 1)
+  }
+})
+
+test('自带图片：跨成稿保留、不触发生图、可导出、替换和移除', async () => {
+  const { setOriginal } = await import('../src/produce.js')
+  const { saveProduction } = await import('../src/export.js')
+  const { dir, store, producer, settings } = await producerFixture({
+    callText: async ({ system }) => ({ text: isPlan(system) ? PLAN : '# 稿件\n正文', model: 'model' }),
+    generate: async () => { throw new Error('不应重画用户图片') },
+  })
+  let calls = 0
+  producer.generate = async () => { calls++; return { buffer: PNG, ext: '.png' } }
+  const get = s => s.items.find(row => row.id === 'seed_2')
+  const original = 'media-desk/files/u_first.png'
+  try {
+    await writeFile(join(store.filesDir, 'u_first.png'), PNG)
+    await store.mutate('选择图片', s => {
+      for (const target of ['cover', 'image:0', 'image:2', 'shot:1']) setOriginal(get(s), target, original)
+    })
+    await producer.start('seed_2')
+    await waitDone(producer, 'seed_2')
+    assert.equal(calls, 2) // 只画第 2 张配图与第 1 镜
+    const item = get(await store.read())
+    assert.equal(item.production.images[2].src, original)
+    assert.equal(item.production.shots[1].src, original)
+    assert.equal(item.production.cover.original, true)
+    assert.deepEqual(applyRevision(item.production, { cover: {prompt:'new'}, images:[{ no: 1, prompt:'new'}], shots:[{ no: 2, prompt:'new'}] }).targets, [])
+    await assert.rejects(producer.regenerate(item.id, 'cover'), /自带图片/)
+    await settings.update({ imageCount: 0, shotCount: 0 })
+    await producer.start(item.id, { withImages: false })
+    await waitDone(producer, item.id)
+    const fresh = get(await new Store(dir).read())
+    assert.equal(fresh.production.images[2].src, original)
+    assert.equal(fresh.production.shots[1].src, original)
+    assert.equal(calls, 2)
+    const saved = await saveProduction(fresh.production, { filesDir: store.filesDir, exportDir: join(dir, 'out') })
+    for (const name of ['封面原图.png','配图1.png','配图3.png','分镜02.png']) assert.deepEqual(await readFile(join(saved.path, name)), PNG)
+    setOriginal(fresh, 'cover', 'media-desk/files/u_other.jpg')
+    assert.equal(fresh.production.cover.src, 'media-desk/files/u_other.jpg')
+    setOriginal(fresh, 'cover', null)
+    assert.equal(fresh.production.cover.src, undefined)
+    assert.equal(fresh.originals.cover, undefined)
+    assert.throws(() => setOriginal(fresh, 'image:4', original), /位置/)
+    assert.throws(() => setOriginal(fresh, 'cover', '../other.png'), /文件类型/)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('Windows：含空格和中文的相对 .cmd 转发、保留文件名与主目录路径', async () => {
+  const { resolveMonidEntry } = await import('../src/monid.js')
+  const { saveProduction, resolveExportDir } = await import('../src/export.js')
+  const dir = await mkdtemp(join(tmpdir(), 'media desk '))
+  try {
+    const bin = join(dir, '中文 包')
+    const pkg = join(bin, 'node_modules', '@monid-ai', 'cli', 'dist')
+    await mkdir(pkg, { recursive: true })
+    await writeFile(join(pkg, 'index.js'), '')
+    await writeFile(join(bin,'monid.cmd'), '')
+    const shim = join(dir,'monid.cmd')
+    for (const prefix of ['%~dp0','%dp0%']) {
+      await writeFile(shim, 'call "' + prefix + '中文 包\\monid.cmd" %*')
+      assert.equal(await resolveMonidEntry(shim), join(pkg,'index.js'))
+    }
+    assert.equal(resolveExportDir('~\\写作'), resolveExportDir('~/写作'))
+    const out = await saveProduction({ title: 'CON', article: 'text' }, {filesDir: dir, exportDir: dir})
+    assert.ok(out.path.startsWith(join(dir, '_CON--')))
+  } finally { await rm(dir, { recursive: true, force: true }) }
 })

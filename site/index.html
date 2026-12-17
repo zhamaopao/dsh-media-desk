@@ -8,6 +8,7 @@
 <meta property="og:title" content="自媒体工作台 · DeepSeek Harness 插件">
 <meta property="og:description" content="DeepSeek Harness 的一个插件，用来记灵感、写脚本、做封面和分镜。这里有三种安装方法。">
 <meta property="og:image" content="https://bozhufarm.com/dsh/assets/hero-zh-light.webp">
+<meta name="twitter:card" content="summary_large_image">
 <script>if(!/\/$|\.html$/.test(location.pathname))location.replace(location.pathname+"/"+location.search+location.hash)</script>
 <meta name="color-scheme" content="light dark">
 <style>
@@ -166,7 +167,7 @@ footer p{margin:4px 0}
       <a href="#install">怎么安装</a>
       <a href="#features" class="hide">装好以后</a>
       <a href="https://github.com/woniuniuniu/dsh-media-desk">GitHub</a>
-      <a href="https://www.npmjs.com/package/dsh-media-desk" class="hide">npm</a>
+      <a href="https://github.com/woniuniuniu/dsh-media-desk/releases/latest" class="hide">最新版</a>
     </nav>
   </header>
 
@@ -184,7 +185,7 @@ footer p{margin:4px 0}
         </div>
       </div>
       <div class="cmd big">
-        <code><span class="p">$ </span><span data-cmd="npm">dsh plugin --profile desktop add dsh-media-desk</span></code>
+        <code><span class="p">$ </span><span data-cmd="git">dsh plugin --profile desktop add "git+https://github.com/woniuniuniu/dsh-media-desk.git#b7eeb07576982e708cad8bfc4c6d5bc9c4160a03"</span></code>
         <button class="copy" type="button">复制</button>
       </div>
       <p class="under">不想用终端的话，下面还有<a href="#install">另外两种安装方法</a>。</p>
@@ -202,28 +203,27 @@ footer p{margin:4px 0}
 
 <section id="install">
   <h2>怎么安装</h2>
-  <p class="sub">一共三种方法，装出来是一样的。需要 DeepSeek Harness <b>0.2.1-rc.5</b> 及以上的 0.2.x 版本。</p>
+  <p class="sub">升级 DeepSeek Harness 后提示「未授权」？安装工作台 2.9.0 并完全退出再重启。</p>
 
   <div class="ways">
 
     <article class="way">
       <div class="num">1</div>
       <div>
-        <h3>方法一：用 npm 安装<em>推荐</em></h3>
-        <p class="who">在终端里跑一行命令。以后要更新，重跑这一行就行。</p>
+        <h3>方法一：从 GitHub 安装<em>推荐</em></h3>
+        <p class="who">在终端里跑一行命令。更新时请复制本页的新命令。</p>
       </div>
       <div class="body">
         <ol class="steps">
           <li><span data-when="desktop">先把 DeepSeek Harness 完全退出（按 ⌘Q）。</span><span data-when="web" hidden>打开终端。</span></li>
           <li>在终端里粘贴这一行，回车：
-            <div class="cmd"><code><span class="p">$ </span><span data-cmd="npm">dsh plugin --profile desktop add dsh-media-desk</span></code><button class="copy" type="button">复制</button></div>
+            <div class="cmd"><code><span class="p">$ </span><span data-cmd="git">dsh plugin --profile desktop add "git+https://github.com/woniuniuniu/dsh-media-desk.git#b7eeb07576982e708cad8bfc4c6d5bc9c4160a03"</span></code><button class="copy" type="button">复制</button></div>
           </li>
           <li><span data-when="desktop">重新打开 DeepSeek Harness，侧栏里就有「自媒体工作台」了。</span><span data-when="web" hidden>重新启动 <code class="in">dsh web</code>，侧栏里就有「自媒体工作台」了。</span></li>
         </ol>
         <details>
           <summary>不用终端：在 DeepSeek Harness 的插件页里安装</summary>
-          <p>打开 DeepSeek Harness 侧栏的「插件」→「添加插件」，输入包名 <code class="in">dsh-media-desk</code>，点安装。</p>
-          <p>或者把下面这条索引地址加到「发现」里（要先在「实验性插件」里打开「自定义插件索引」），之后在列表里点安装，更新也是点一下：</p>
+          <p>打开 DeepSeek Harness 侧栏的「插件」，把下面这条索引地址加到「发现」里（要先在「实验性插件」里打开「自定义插件索引」），之后在列表里点安装，更新也是点一下：</p>
           <div class="cmd"><code>https://raw.githubusercontent.com/woniuniuniu/dsh-media-desk/main/index.json</code><button class="copy" type="button">复制</button></div>
         </details>
       </div>
@@ -250,7 +250,7 @@ footer p{margin:4px 0}
       <div class="num">3</div>
       <div>
         <h3>方法三：下载安装包再装</h3>
-        <p class="who">适合连不上 npm 的情况。</p>
+        <p class="who">可下载后手动安装，首次安装依赖仍需联网。</p>
       </div>
       <div class="body">
         <ol class="steps">
@@ -258,7 +258,7 @@ footer p{margin:4px 0}
             <a class="btn" href="https://github.com/woniuniuniu/dsh-media-desk/releases/latest">去下载安装包 →</a>
           </li>
           <li>在终端里进到那个文件夹，粘贴这一行，回车<span data-when="desktop">（桌面版同样要先 ⌘Q 退出）</span>：
-            <div class="cmd"><code><span class="p">$ </span><span data-cmd="file">dsh plugin --profile desktop add "file:$PWD/dsh-media-desk-2.7.2.tgz"</span></code><button class="copy" type="button">复制</button></div>
+            <div class="cmd"><code><span class="p">$ </span><span data-cmd="file">dsh plugin --profile desktop add "file:$PWD/dsh-media-desk-2.9.0.tgz"</span></code><button class="copy" type="button">复制</button></div>
           </li>
           <li><span data-when="desktop">重新打开 DeepSeek Harness。</span><span data-when="web" hidden>重新启动 <code class="in">dsh web</code>。</span></li>
         </ol>
@@ -326,16 +326,16 @@ footer p{margin:4px 0}
 </main>
 
 <footer class="wrap">
-  <p>由小红书科技博主 <a href="https://www.xiaohongshu.com/user/profile/5faedce8000000000101c8a3">蜗牛的科技笔记</a> 开发 · <a href="https://github.com/woniuniuniu/dsh-media-desk">GitHub</a> · <a href="https://www.npmjs.com/package/dsh-media-desk">npm</a> · <a href="https://github.com/woniuniuniu/dsh-media-desk/issues">反馈问题</a></p>
+  <p>由小红书科技博主 <a href="https://www.xiaohongshu.com/user/profile/5faedce8000000000101c8a3">蜗牛的科技笔记</a> 开发 · <a href="https://github.com/woniuniuniu/dsh-media-desk">GitHub</a> · <a href="https://github.com/woniuniuniu/dsh-media-desk/releases/latest">最新版</a> · <a href="https://github.com/woniuniuniu/dsh-media-desk/issues">反馈问题</a></p>
   <p>MIT 开源 · 社区插件，与 DeepSeek 无关。DeepSeek Harness 的名称和标识归其所有者所有。</p>
 </footer>
 
 <script>
 (function(){
-  var profile='desktop', version='2.7.2';
+  var profile='desktop', version='2.9.0';
   function render(){
-    document.querySelectorAll('[data-cmd="npm"]').forEach(function(el){
-      el.textContent='dsh plugin --profile '+profile+' add dsh-media-desk';
+    document.querySelectorAll('[data-cmd="git"]').forEach(function(el){
+      el.textContent='dsh plugin --profile '+profile+' add "git+https://github.com/woniuniuniu/dsh-media-desk.git#b7eeb07576982e708cad8bfc4c6d5bc9c4160a03"';
     });
     document.querySelectorAll('[data-cmd="file"]').forEach(function(el){
       el.textContent='dsh plugin --profile '+profile+' add "file:$PWD/dsh-media-desk-'+version+'.tgz"';
@@ -364,9 +364,6 @@ footer p{margin:4px 0}
     });
   });
   render();
-  // 版本号跟着 npm 上的最新发布走；取不到就用上面写的那个。
-  fetch('https://registry.npmjs.org/dsh-media-desk/latest').then(function(r){return r.ok?r.json():null;})
-    .then(function(j){if(j&&/^\d+\.\d+\.\d+/.test(j.version)){version=j.version;render();}}).catch(function(){});
 })();
 </script>
 </body>
