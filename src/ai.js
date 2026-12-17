@@ -4,6 +4,9 @@ import { STATUS_LABEL, statusLabel } from './ops.js'
 import { activeStyle, draftFormat, referenceExcerpt, styleToVoice } from './style.js'
 import { byLang, currentLang, ENGLISH_DIRECTIVE, tr } from './i18n.js'
 import { randomUUID } from 'node:crypto'
+import { appendFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 /**
  * 插件在会话之外调模型，自己带一个会话标识。有些网关（如 opencode-go）按会话路由，
@@ -44,10 +47,10 @@ export function modelInfo(ctx) {
 /**
  * 调一次模型并流式回传文本。
  * @param {object} ctx - Cordis 上下文。
- * @param {{system: string, user: string, maxTokens?: number, signal?: AbortSignal, onText?: (delta: string) => void, light?: boolean, sessionId?: string}} request - 请求。
+ * @param {{system: string, user: string, maxTokens?: number, signal?: AbortSignal, onText?: (delta: string) => void, light?: boolean, effort?: string, sessionId?: string}} request - 请求。effort（T11）：显式思考档位，只由对话链路传入。
  * @returns {Promise<{text: string, model: string}>} 完整文本与模型名。
  */
-export async function callModel(ctx, { system, user, maxTokens = 4000, signal, onText, light = false, sessionId = PLUGIN_SESSION_ID }) {
+export async function callModel(ctx, { system, user, maxTokens = 4000, signal, onText, light = false, effort, sessionId = PLUGIN_SESSION_ID }) {
   const info = modelInfo(ctx)
   if (!info) throw new Error(tr('当前没有可用模型'))
   const llm = ctx.get('llm')
@@ -56,8 +59,20 @@ export async function callModel(ctx, { system, user, maxTokens = 4000, signal, o
       { provider: info.provider, model: info.model, maxTokens },
       signal,
       (controls, model) => {
-        const effort = light ? model.reasoning?.efforts?.[0]?.id : undefined
-        return { ...controls, ...(effort === undefined ? {} : { reasoningEffort: effort }) }
+        // T11：显式 effort 优先——但必须被该模型支持，否则静默回落现状分支（脏值防守）
+        // 每次实际发出的思考档位都记一行（验证用）：优先 console（宿主可观测），DSH_HOME/media-desk/llm-log.txt 兜底（桌面版没控制台时看文件）
+        const line = `[${new Date().toISOString()}] media-desk 调用 model=${model.id} effort=${effort === undefined ? '未设置' : effort} → 发送 reasoningEffort=${(() => {
+          if (effort !== undefined && (model.reasoning?.efforts ?? []).some(e => e.id === effort)) return effort
+          const fb = light ? model.reasoning?.efforts?.[0]?.id : undefined
+          return fb === undefined ? '不传（跟随宿主）' : `${fb}（light 默认档）`
+        })()}`
+        try { appendFileSync(join(tmpdir(), 'media-desk-llm.log'), line + '\n') } catch {}
+        ctx.logger?.debug?.(line)
+        if (effort !== undefined && (model.reasoning?.efforts ?? []).some(e => e.id === effort)) {
+          return { ...controls, reasoningEffort: effort }
+        }
+        const fallback = light ? model.reasoning?.efforts?.[0]?.id : undefined
+        return { ...controls, ...(fallback === undefined ? {} : { reasoningEffort: fallback }) }
       },
     )
     let text = ''

@@ -47,6 +47,7 @@ export const CORE = {
 
   // 通用
   '取消': 'Cancel',
+  '确定': 'OK',
   '保存': 'Save',
   '保存中…': 'Saving…',
   '删除': 'Delete',
@@ -60,6 +61,17 @@ export const CORE = {
   '正在读取可用模型…': 'Loading available models…',
   '还没有已接入的模型提供方。': 'No model providers are connected yet.',
   '助手模型已切换': 'Assistant model switched',
+
+  // 思考等级（T11 modelpick.jsx）
+  '模型': 'Model',
+  '思考等级': 'Thinking level',
+  '跟随宿主': 'Follow host',
+  '默认': 'Default',
+  '思考等级已更新': 'Thinking level updated',
+  '选择具体模型后可设置思考等级（当前跟随默认模型）。': 'Pick a specific model to set the thinking level (currently following the default model).',
+  '该模型不支持思考等级': 'This model does not support thinking levels',
+  '当前保存的等级不被该模型支持，实际调用会回落': 'The saved level is not supported by this model; calls will fall back',
+  '等级只影响对话助手（首页与成稿页共用），成稿正文仍跟随 DeepSeek Harness 当前设置。Off 是明确关闭思考；「跟随宿主」随宿主聊天框当前档位变化。': 'The level only affects the chat assistant (shared by the home and draft pages); draft writing still follows the current DeepSeek Harness setting. Off explicitly disables thinking; "Follow host" tracks the level currently chosen in the host chat box.',
 
   // 存储清理（T09 storage.jsx / index.jsx）
   '清理存储': 'Free up storage',

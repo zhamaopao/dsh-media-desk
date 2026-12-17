@@ -1132,3 +1132,14 @@ body[data-ds-dark-theme] .md-storage-done { background: color-mix(in srgb, #3dbf
 /* 清空回收站确认弹窗（照原型场景⑥） */
 .md-confirm-lead { font-size: 13px; line-height: 20px; margin: 0 0 4px; color: var(--ink); }
 .md-confirm-lead b { font-weight: 600; }
+
+/* —— T11 思考等级 —— */
+/* 弹窗「模型」区与「思考等级」区之间的细分隔线（照原型 .sep） */
+.md-sep { height: .5px; background: var(--line); margin: 2px 0; }
+/* 等级 pills 复用 .md-presets button（.md-efforts 仅作语义别名，无新增样式） */
+.md-efforts button { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; }
+/* DSH defaultEffort 档的「默认」小角标（照原型 .def：两行 pill，主名 + 10px 小字） */
+.md-effort-def { display: block; font-size: 10px; opacity: .75; line-height: 11px; }
+.md-efforts button.is-on .md-effort-def { opacity: .85; }
+/* 脏值警示行：存档 effort 不被当前模型支持（沿用现有 danger token，不引入新字面量） */
+.md-effort-warn { color: var(--dsw-alias-danger, #c0392b); }

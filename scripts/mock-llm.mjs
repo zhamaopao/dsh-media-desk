@@ -60,7 +60,7 @@ createServer((req, res) => {
     const system = messages.filter(m => m.role === 'system' || m.role === 'developer').map(flat).join('\n')
     const user = messages.filter(m => m.role === 'user').map(flat).join('\n')
     const text = answer(system, user)
-    console.log(JSON.stringify({ url: req.url, model: body.model, stream: body.stream, systemHead: system.slice(0, 30), hasRules: system.includes('开头先给数字'), hasVoice: system.includes('<voice>') }))
+    console.log(JSON.stringify({ url: req.url, model: body.model, stream: body.stream, reasoningEffort: body.reasoning_effort ?? null, systemHead: system.slice(0, 30), hasRules: system.includes('开头先给数字'), hasVoice: system.includes('<voice>') }))
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     const base = { id: 'mock', object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: body.model }
     const send = choice => res.write(`data: ${JSON.stringify({ ...base, choices: [choice] })}\n\n`)

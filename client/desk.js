@@ -162,12 +162,13 @@ export async function fetchModels() {
   return request('models')
 }
 
-/** 切换助手模型；两个字段都空表示跟随默认。 */
-export async function saveAssistant(assistant) {
+/** 保存助手设置（部分补丁，host 按键覆盖）：可只发 { effort } 改思考等级、只发 { provider, model } 换模型。
+ *  msg 可选：成功 toast 的文案 key，默认「助手模型已切换」。 */
+export async function saveAssistant(assistant, msg) {
   try {
     const settings = await request('settings', { assistant })
     setDesk({ settings, model: settings.assistantEffective ?? snapshot.model })
-    toast(t('助手模型已切换'))
+    toast(t(msg || '助手模型已切换'))
     return true
   } catch (err) {
     report(err)

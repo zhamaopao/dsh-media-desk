@@ -118,7 +118,9 @@ async function chatTurn(ctx, store, desk, body) {
     const history = snapshot.chat.filter(row => (row.itemId ?? null) === (focusId ?? null))
     const { system, user } = chatPrompts(snapshot, message, { focusId, history, mentions })
     const editing = snapshot.items.find(row => row.id === focusId)?.production?.status === 'done'
-    const { text, model } = await callModel(ctx, { system, user, maxTokens: editing ? 8000 : 2000, light: true, signal: AbortSignal.timeout(editing ? 240_000 : 90_000) })
+    // T11：对话链路接思考等级——只在用户存了显式档位时传；settings.read() 很轻，每次现读（桌面/Web 可能同时改）
+    const assistantSettings = await desk.settings.read()
+    const { text, model } = await callModel(ctx, { system, user, maxTokens: editing ? 8000 : 2000, light: true, effort: assistantSettings.assistant?.effort || undefined, signal: AbortSignal.timeout(editing ? 240_000 : 90_000) })
     engine = model
     try {
       plan = extractJson(text)
@@ -438,12 +440,21 @@ async function route(ctx, store, desk, req, res) {
     }
     if (path === 'settings') return json(res, 200, { ...publicSettings(await desk.settings.read(), Boolean(imageTool(ctx))), defaultExportDir: defaultExportDir() })
     if (path === 'models') {
-      // 列出 Harness 里已接的提供方和它们公布的模型，给工作台的助手模型选择器用
+      // 列出 Harness 里已接的提供方和它们公布的模型，给工作台的助手模型选择器用。
+      // T11：每模型附 efforts（思考档位）；resolveModel 是本地配置解析，单模型失败只降级该模型的 efforts，不拖垮接口
       const llm = ctx.get('llm')
       const providers = llm ? await llm.listProviders() : []
       const settled = await Promise.allSettled(providers.map(async p => ({
         provider: p.id, name: p.name,
-        models: (await llm.listModels(p.id)).map(m => ({ id: m.id, name: m.name || m.id })),
+        models: await Promise.all((await llm.listModels(p.id)).map(async m => {
+          try {
+            const info = await llm.resolveModelInfo(p.id, m.id)
+            return { id: m.id, name: m.name || m.id, efforts: info?.reasoning?.efforts ?? null }
+          } catch (err) {
+            if (process.env.MEDIA_DESK_DEBUG) console.log('[T11 debug] resolveModelInfo failed:', m.id, err?.message)
+            return { id: m.id, name: m.name || m.id, efforts: null }
+          }
+        })),
       })))
       return json(res, 200, {
         providers: settled.filter(r => r.status === 'fulfilled').map(r => r.value).filter(p => p.models.length),
@@ -535,7 +546,8 @@ async function route(ctx, store, desk, req, res) {
       const updated = await desk.settings.update(body)
       setAssistantModel(updated.assistant)
       const after = modelInfo(ctx)
-      // 换了模型，上一个模型的失败状态不再算数
+      // 换了模型，上一个模型的失败状态不再算数。
+      // T11：effort 变更故意不参与比较、不重置失败状态——思考档位不影响模型可用性
       if (before?.provider !== after?.provider || before?.model !== after?.model) Object.assign(modelStatus, { ok: null, error: null })
       return json(res, 200, { ...publicSettings(updated, Boolean(imageTool(ctx))), defaultExportDir: defaultExportDir(), assistantEffective: modelInfo(ctx)?.label ?? null })
     }

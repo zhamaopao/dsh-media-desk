@@ -113,12 +113,12 @@ test('PR #5 助手模型自选：指定后优先用，清空后跟随默认；�
   const dir = await mkdtemp(join(tmpdir(), 'media-desk-'))
   try {
     const settings = new Settings(dir)
-    assert.deepEqual((await settings.read()).assistant, { provider: '', model: '' })
+    assert.deepEqual((await settings.read()).assistant, { provider: '', model: '', effort: '' })
     await settings.update({ assistant: { provider: ' opencode-go ', model: 'm' } })
-    assert.deepEqual((await settings.read()).assistant, { provider: 'opencode-go', model: 'm' })
+    assert.deepEqual((await settings.read()).assistant, { provider: 'opencode-go', model: 'm', effort: '' })
     await assert.rejects(settings.update({ assistant: { provider: 'opencode-go', model: '' } }), /一起填/)
     await settings.update({ voice: 'x' })
-    assert.deepEqual((await settings.read()).assistant, { provider: 'opencode-go', model: 'm' })
+    assert.deepEqual((await settings.read()).assistant, { provider: 'opencode-go', model: 'm', effort: '' })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

@@ -5,8 +5,9 @@ import { tr } from './i18n.js'
 
 const DEFAULTS = {
   image: { source: 'http', protocol: 'openai', baseUrl: '', model: '', apiKey: '', size: '1536x1024', quality: '', toolSize: '1536x1024', toolQuality: '', extra: '' },
-  // 助手文字模型：空对象表示跟随 DeepSeek Harness 默认模型
-  assistant: { provider: '', model: '' },
+  // 助手文字模型：空对象表示跟随 DeepSeek Harness 默认模型。
+  // effort（T11）：'' = 跟随宿主（不传 reasoningEffort）；'off'/'low'/… = 显式思考档位
+  assistant: { provider: '', model: '', effort: '' },
   voice: '',
   exportDir: '',
   generateImages: true,
@@ -106,11 +107,16 @@ export class Settings {
     if (typeof image.apiKey === 'string' && image.apiKey.trim()) next.image.apiKey = image.apiKey.trim()
     if (image.clearKey === true) next.image.apiKey = ''
     if (patch.assistant && typeof patch.assistant === 'object') {
-      const provider = typeof patch.assistant.provider === 'string' ? patch.assistant.provider.trim().slice(0, 200) : ''
-      const model = typeof patch.assistant.model === 'string' ? patch.assistant.model.trim().slice(0, 200) : ''
-      // provider 和 model 要么都填（指定模型），要么都空（跟随默认）
-      if (Boolean(provider) !== Boolean(model)) throw Object.assign(new Error(tr('助手模型的提供方和模型要一起填')), { status: 400 })
-      next.assistant = { provider, model }
+      // T11 按键覆盖：每个字段只在补丁里出现时才覆盖，改等级不丢模型、旧形状补丁不抹等级
+      const a = patch.assistant
+      const nextProvider = a.provider !== undefined ? (typeof a.provider === 'string' ? a.provider.trim().slice(0, 200) : '') : next.assistant.provider
+      const nextModel = a.model !== undefined ? (typeof a.model === 'string' ? a.model.trim().slice(0, 200) : '') : next.assistant.model
+      // provider 和 model 要么都填（指定模型），要么都空（跟随默认）；只看本补丁是否动了模型字段
+      if ((a.provider !== undefined || a.model !== undefined) && Boolean(nextProvider) !== Boolean(nextModel)) throw Object.assign(new Error(tr('助手模型的提供方和模型要一起填')), { status: 400 })
+      next.assistant.provider = nextProvider
+      next.assistant.model = nextModel
+      // effort：'' 合法（跟随宿主）；档位是否被模型支持在调用侧防守，这里只清洗
+      if (a.effort !== undefined) next.assistant.effort = typeof a.effort === 'string' ? a.effort.trim().slice(0, 40) : ''
     }
     if (typeof patch.voice === 'string') next.voice = patch.voice.slice(0, 8000)
     if (typeof patch.exportDir === 'string') next.exportDir = patch.exportDir.trim().slice(0, 500)

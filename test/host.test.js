@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { extractJson, fallbackArticle, fallbackPlan } from '../src/ai.js'
+import { callModel, extractJson, fallbackArticle, fallbackPlan } from '../src/ai.js'
 import { assertPublicUrl, harvest, harvestText } from '../src/harvest.js'
 import { activeStyle, normalizeStyle, stylePrompts, styleToVoice } from '../src/style.js'
 import { articlePrompts, planPrompts } from '../src/ai.js'
@@ -488,6 +488,214 @@ test('T02 settings.layout：合并兜底、clamp、缺字段回落、旧文件�
     const open = publicSettings(await settings.read())
     assert.equal(open.layout.chatWidth, 240)
     assert.ok(!JSON.stringify(open).includes('abcdefgh'))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+// T11 对话思考等级：settings 补丁按键覆盖 + callModel effort 机制
+const EFFORT_MODEL = { reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] } }
+
+function effortCtx({ effortsModel = EFFORT_MODEL, calls = [] } = {}) {
+  return {
+    get(name) {
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'opencode-go', model: 'deepseek-v4.1-flash' }) }
+      if (name === 'llm') {
+        return {
+          prepareCall: async (request, signal, tune) => {
+            const controls = tune({}, effortsModel)
+            calls.push({ request, controls })
+            return {
+              config: {},
+              async* stream(req) {
+                calls.at(-1).streamed = req
+                yield { type: 'text-delta', text: 'ok' }
+              },
+            }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+}
+
+test('T11 settings.assistant 补丁按键覆盖：改等级不丢模型、旧形状不抹等级、校验只在动模型字段时生效', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-t11-'))
+  try {
+    const settings = new Settings(dir)
+    await settings.update({ assistant: { provider: ' opencode-go ', model: ' m ', effort: ' high ' } })
+    assert.deepEqual((await settings.read()).assistant, { provider: 'opencode-go', model: 'm', effort: 'high' })
+    // 只发 effort：provider/model 保留（C3）
+    await settings.update({ assistant: { effort: 'off' } })
+    assert.deepEqual((await settings.read()).assistant, { provider: 'opencode-go', model: 'm', effort: 'off' })
+    // 旧形状只发 provider/model：effort 保留（验收 7 拍板）
+    await settings.update({ assistant: { provider: '', model: '' } })
+    assert.deepEqual((await settings.read()).assistant, { provider: '', model: '', effort: 'off' })
+    // effort 非字符串 → ''（跟随宿主）
+    await settings.update({ assistant: { effort: 42 } })
+    assert.equal((await settings.read()).assistant.effort, '')
+    // 同填同空校验只在补丁动了模型字段时执行；未动则维持现状
+    await assert.rejects(settings.update({ assistant: { provider: 'x' } }), /一起填/)
+    await assert.rejects(settings.update({ assistant: { model: 'x' } }), /一起填/)
+    await settings.update({ assistant: { effort: 'low' } })
+    assert.deepEqual((await settings.read()).assistant, { provider: '', model: '', effort: 'low' })
+    // effort trim 截 40
+    await settings.update({ assistant: { effort: `  ${'x'.repeat(50)}  ` } })
+    assert.equal((await settings.read()).assistant.effort, 'x'.repeat(40))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('T11 callModel effort：支持则显式传、不支持回落 light 分支、undefined 与现状一致、off 显式区分', async () => {
+  // effort='high' 且模型支持 → 显式 reasoningEffort:'high'
+  let calls = []
+  let ctx = effortCtx({ calls })
+  await callModel(ctx, { system: 's', user: 'u', effort: 'high' })
+  assert.equal(calls[0].controls.reasoningEffort, 'high')
+  // effort='off' 且模型声明 off 档 → 显式传 'off'（≠ 跟随宿主）
+  calls = []
+  ctx = effortCtx({ calls })
+  await callModel(ctx, { system: 's', user: 'u', effort: 'off' })
+  assert.equal(calls[0].controls.reasoningEffort, 'off')
+  // effort 不被该模型支持 → 落 light 分支（efforts[0]，脏值防守）
+  calls = []
+  ctx = effortCtx({ calls, effortsModel: { reasoning: { efforts: [{ id: 'low', name: 'Low' }] } } })
+  await callModel(ctx, { system: 's', user: 'u', effort: 'high', light: true })
+  assert.equal(calls[0].controls.reasoningEffort, 'low')
+  // 非推理模型（无 reasoning）→ 不传 reasoningEffort
+  calls = []
+  ctx = effortCtx({ calls, effortsModel: {} })
+  await callModel(ctx, { system: 's', user: 'u', effort: 'high', light: true })
+  assert.equal('reasoningEffort' in calls[0].controls, false)
+  // effort=undefined：light → efforts[0]，非 light → 不传（与现状完全一致）
+  calls = []
+  ctx = effortCtx({ calls })
+  await callModel(ctx, { system: 's', user: 'u', light: true })
+  assert.equal(calls[0].controls.reasoningEffort, 'off')
+  await callModel(ctx, { system: 's', user: 'u' })
+  assert.equal('reasoningEffort' in calls[1].controls, false)
+})
+
+test('T11 chatTurn 接线：settings.assistant.effort 进入对话调用；produce 正文调用不传 effort', async () => {
+  const { mkdtemp: mk, rm: rmdir, mkdir: mkdirp } = await import('node:fs/promises')
+  const dir = await mk(join(tmpdir(), 'media-desk-t11-chat-'))
+  const beforeHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const calls = []
+    let handler = null
+    const llmCtx = effortCtx({ calls })
+    const ctx = {
+      get: name => (name === 'connection' ? { requestRejection: () => undefined } : llmCtx.get(name)),
+      effect: fn => fn(),
+      webServer: { register: options => { handler = options.handler } },
+    }
+    plugin.apply(ctx)
+    const { Store } = await import('../src/store.js')
+    const { Settings } = await import('../src/settings.js')
+    const store = new Store(dir)
+    await store.read()
+    // host 内部的 desk.settings 建在 DSH_HOME/media-desk——测试的 Settings 实例必须落在同一路径才能被 chatTurn 读到
+    const settingsRoot = join(dir, 'media-desk')
+    await mkdirp(settingsRoot, { recursive: true })
+    const settings = new Settings(settingsRoot)
+    await settings.update({ assistant: { effort: 'high' } })
+    const desk = { settings, producer: { ready: () => false }, monid: null }
+    const peer = { principal: { kind: 'owner' } }
+    const callChat = body => new Promise((resolve, reject) => {
+      const chunks = [Buffer.from(JSON.stringify(body))]
+      const res = {
+        statusCode: 0, headers: {}, setHeader() {}, headersSent: false,
+        end(raw) { try { resolve({ status: this.statusCode, body: JSON.parse(raw) }) } catch (err) { reject(err) } },
+      }
+      const req = {
+        method: 'POST', url: '/media-desk/chat', headers: { 'sec-fetch-site': 'same-origin' },
+        async *[Symbol.asyncIterator]() { for (const chunk of chunks) yield chunk },
+      }
+      Promise.resolve(handler(req, res, peer)).catch(reject)
+    })
+    const res = await callChat({ message: '记一下：T11 接线测试' })
+    assert.equal(res.status, 200)
+    assert.equal(calls.length, 1, '对话走了模型调用')
+    assert.equal(calls[0].request.maxTokens !== undefined, true)
+    // tune 收到的 effort 通过 reasoningEffort='high' 体现（effortCtx 的模型声明 high）
+    assert.equal(calls[0].controls.reasoningEffort, 'high')
+
+    // produce 链路不接 effort：planPrompts/articlePrompts 的 callText 参数不含 effort
+    const { Producer } = await import('../src/produce.js')
+    const produceCalls = []
+    const producer = new Producer({
+      store, settings,
+      callText: async options => {
+        produceCalls.push(options)
+        return options.system.includes('策划案')
+          ? { text: JSON.stringify({ title: 'T11', cover: 'c', images: [], shots: [{ shot: '特写', visual: 'v', voice: '', seconds: 5, prompt: 'p' }] }), model: 'd' }
+          : { text: '# T11\n\n正文', model: 'd' }
+      },
+      generate: async () => ({ buffer: Buffer.from('89504e47', 'hex'), ext: '.png' }),
+      ready: () => false,
+    })
+    const state = await store.read()
+    const [receipt] = applyOps(state, [{ op: 'add_item', title: 'T11 成稿' }]).receipts
+    await producer.start(receipt.target, { withImages: false })
+    await waitDone(producer, receipt.target)
+    assert.equal(produceCalls.length >= 2, true)
+    assert.ok(produceCalls.every(options => !('effort' in options)), 'produce 链路不带 effort')
+  } finally {
+    process.env.DSH_HOME = beforeHome
+    if (beforeHome === undefined) delete process.env.DSH_HOME
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('T11 /models：resolveModelInfo 单模型失败 → efforts:null 不拖垮接口；成功行附 efforts', async () => {
+  // 无 llm 服务（0.2.x 语境）：providers 为空，接口不炸
+  await hostPluginFixture(async ({ handler }) => {
+    const res = await callHost(handler, { method: 'GET', path: 'models', headers: { 'sec-fetch-site': 'same-origin' }, peer: { principal: { kind: 'owner' } } })
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.providers, [])
+  })
+  // 有 llm：resolveModel 抛错的模型降级 efforts:null，成功模型附 efforts 列表
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-t11-models-'))
+  const beforeHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    let handler = null
+    const llm = {
+      listProviders: async () => [{ id: 'opencode-go', name: 'OpenCode' }],
+      listModels: async () => [{ id: 'good', name: 'Good' }, { id: 'bad', name: 'Bad' }],
+      resolveModelInfo: async (provider, model) => {
+        if (model === 'bad') throw new Error('profile missing')
+        return { reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'high', name: 'High' }] } }
+      },
+    }
+    const ctx = {
+      get: name => (name === 'llm' ? llm : name === 'connection' ? { requestRejection: () => undefined } : undefined),
+      effect: fn => fn(),
+      webServer: { register: options => { handler = options.handler } },
+    }
+    plugin.apply(ctx)
+    const res = await callHost(handler, { method: 'GET', path: 'models', headers: { 'sec-fetch-site': 'same-origin' }, peer: { principal: { kind: 'owner' } } })
+    assert.equal(res.status, 200)
+    assert.equal(res.body.providers.length, 1)
+    assert.deepEqual(res.body.providers[0].models, [
+      { id: 'good', name: 'Good', efforts: [{ id: 'off', name: 'Off' }, { id: 'high', name: 'High' }] },
+      { id: 'bad', name: 'Bad', efforts: null },
+    ])
+  } finally {
+    if (beforeHome === undefined) delete process.env.DSH_HOME
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('T11 旧 settings.json 无 effort 键：读回自动补 effort=空字符串', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-t11-old-'))
+  try {
+    await writeFile(join(dir, 'settings.json'), JSON.stringify({ assistant: { provider: 'p', model: 'm' }, imageCount: 2 }), { mode: 0o600 })
+    const settings = new Settings(dir)
+    assert.deepEqual((await settings.read()).assistant, { provider: 'p', model: 'm', effort: '' })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
