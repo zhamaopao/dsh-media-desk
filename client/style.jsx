@@ -66,6 +66,7 @@ function editStyle(style) {
         { name: 'sentences', label: t('句式'), type: 'textarea', rows: 2 },
         { name: 'opening', label: t('开头'), type: 'textarea', rows: 2 },
         { name: 'structure', label: t('结构'), type: 'textarea', rows: 2 },
+        { name: 'shotRule', label: t('分镜规则（可选）'), type: 'textarea', rows: 4, hint: t('JSON：{"single":{"shots":[{"shot":"实拍","visual":"酒款实拍：{title}"}]},"collection":{"shots":[{"shot":"合照","visual":"全部酒款合照实拍"},{"shot":"实拍","visual":"{item} 实拍"}]}}；占位符 {title} {ut} {item}；留空走默认分镜数量') },
         { name: 'words', label: t('常用词'), hint: t('用顿号分隔') },
         { name: 'avoid', label: t('绝不要'), hint: t('用顿号分隔') },
       ],

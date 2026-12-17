@@ -24,7 +24,9 @@ function splitTitle(markdown, fallback) {
 export function normalizePlan(plan, settings, title) {
   const text = (value, max = 400) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
   const images = (Array.isArray(plan?.images) ? plan.images : []).slice(0, settings.imageCount).map(row => ({ caption: text(row?.caption, 60), anchor: text(row?.anchor, 60), prompt: text(row?.prompt, 1200) })).filter(row => row.prompt)
-  const shots = (Array.isArray(plan?.shots) ? plan.shots : []).slice(0, settings.shotCount).map((row, index) => ({
+  // T10：模板分镜规则的镜数可超 shotCount（合集 N+1），plan.mode 存在时以 plan.shots 实际长度为准不截断
+  const shotLimit = plan?.mode ? Math.max(settings.shotCount, Array.isArray(plan.shots) ? plan.shots.length : 0) : settings.shotCount
+  const shots = (Array.isArray(plan?.shots) ? plan.shots : []).slice(0, shotLimit).map((row, index) => ({
     no: index + 1, shot: text(row?.shot, 12) || tr('中景'), visual: text(row?.visual, 200), voice: text(row?.voice, 200),
     seconds: Number.isFinite(row?.seconds) ? Math.max(1, Math.min(60, Math.round(row.seconds))) : 5, prompt: text(row?.prompt, 1200),
   })).filter(row => row.prompt || row.visual)
@@ -35,6 +37,9 @@ export function normalizePlan(plan, settings, title) {
     outline: (Array.isArray(plan?.outline) ? plan.outline : []).map(row => text(row, 40)).filter(Boolean).slice(0, 6),
     cover: text(plan?.cover, 1200) || title,
     characters: text(plan?.characters, 400),
+    // T10：mode=single|collection 决定模板骨架走单酒版还是合集版，drinkCount=酒款数约束编号段与排名数量，都透传给 articlePrompts
+    mode: plan?.mode === 'collection' ? 'collection' : plan?.mode === 'single' ? 'single' : undefined,
+    drinkCount: Number.isFinite(plan?.drinkCount) ? Math.max(1, Math.min(24, Math.round(plan.drinkCount))) : undefined,
     images,
     shots,
   }
@@ -213,17 +218,20 @@ export class Producer {
       const backup = normalizePlan(fallbackPlan(item, '', settings), settings, item.title)
 
       let plan
+      let ruleMode = false
       try {
         const prompts = planPrompts(snapshot, item, settings)
+        // 规则模式下分镜数量与顺序由风格卡的分镜规则定死，模型少给几镜就是它守规则，不能用 fallback 补成 shotCount
+        ruleMode = prompts.ruleMode === true
         const { text } = await this.callText({ ...prompts, maxTokens: 3000, light: true, signal: AbortSignal.any([signal, AbortSignal.timeout(TEXT_TIMEOUT_MS)]), onText: (delta) => { job.planText += delta } })
         plan = normalizePlan(extractJson(text), settings, item.title)
       } catch (err) {
         if (signal.aborted) throw err
         plan = backup
       }
-      // 模型漏掉配图或分镜时用模板补上，流水线不能因此少一块
+      // 模型漏掉配图或分镜时用模板补上，流水线不能因此少一块；分镜规则的镜数模型说了算，不补
       if (plan.images.length < settings.imageCount) plan.images = [...plan.images, ...backup.images.slice(plan.images.length)]
-      if (plan.shots.length < settings.shotCount) plan.shots = [...plan.shots, ...backup.shots.slice(plan.shots.length).map((row, i) => ({ ...row, no: plan.shots.length + i + 1 }))]
+      if (!ruleMode && plan.shots.length < settings.shotCount) plan.shots = [...plan.shots, ...backup.shots.slice(plan.shots.length).map((row, i) => ({ ...row, no: plan.shots.length + i + 1 }))]
 
       const configured = this.ready(settings)
       const draw = job.withImages !== false
@@ -251,7 +259,9 @@ export class Producer {
         let markdown = ''
         try {
           const prompts = articlePrompts(snapshot, item, settings.voice, plan)
-          const result = await this.callText({ ...prompts, maxTokens: 6000, signal: AbortSignal.any([signal, AbortSignal.timeout(TEXT_TIMEOUT_MS)]), onText: (delta) => { job.text += delta } })
+          // T10 模板合集篇（N 款酒逐段展开）比普通文章长得多，reasoning 模型的思考也计输出 token——给足余量防中途截断
+          const maxTokens = plan?.mode === 'collection' ? 16000 : 6000
+          const result = await this.callText({ ...prompts, maxTokens, signal: AbortSignal.any([signal, AbortSignal.timeout(TEXT_TIMEOUT_MS)]), onText: (delta) => { job.text += delta } })
           markdown = result.text
           engine = result.model
           if (!markdown.trim()) throw new Error(tr('模型返回了空内容'))

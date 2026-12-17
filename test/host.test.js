@@ -19,6 +19,7 @@ import { generateImage } from '../src/images.js'
 import { applyRevision, normalizePlan, Producer } from '../src/produce.js'
 import { saveProduction, resolveExportDir } from '../src/export.js'
 import { chatPrompts, mentionMaterial } from '../src/ai.js'
+import { parseShotRule, detectTemplateMode, countMaterialImages, guessMode } from '../src/ai.js'
 import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { publicSettings, Settings } from '../src/settings.js'
 import { stat } from 'node:fs/promises'
@@ -499,6 +500,14 @@ test('normalizePlan 丢弃多余字段并按设置截断', () => {
   assert.equal(plan.shots.length, 1)
   assert.equal(plan.shots[0].seconds, 60)
   assert.equal(normalizePlan(null, { imageCount: 1, shotCount: 1 }, 'F').title, 'F')
+  // T10：mode 透传给 articlePrompts（single/collection 之外丢弃）
+  assert.equal(normalizePlan({ mode: 'collection' }, { imageCount: 1, shotCount: 1 }, 'F').mode, 'collection')
+  assert.equal(normalizePlan({ mode: 'single' }, { imageCount: 1, shotCount: 1 }, 'F').mode, 'single')
+  assert.equal(normalizePlan({ mode: 'nonsense' }, { imageCount: 1, shotCount: 1 }, 'F').mode, undefined)
+  // T10：drinkCount 透传（约束合集编号段与排名数量）
+  assert.equal(normalizePlan({ drinkCount: 3 }, { imageCount: 1, shotCount: 1 }, 'F').drinkCount, 3)
+  assert.equal(normalizePlan({ drinkCount: 99 }, { imageCount: 1, shotCount: 1 }, 'F').drinkCount, 24)
+  assert.equal(normalizePlan({ drinkCount: 'x' }, { imageCount: 1, shotCount: 1 }, 'F').drinkCount, undefined)
 })
 
 async function producerFixture({ callText, generate, ready = true }) {
@@ -2009,4 +2018,189 @@ test('T09 路由：GET storage/stats 三行账目与文件系统一致；POST st
     const trash = (await readdir(join(store.filesDir, '.trash'))).sort()
     assert.deepEqual(trash, ['orphan.png', 'orphan2.png', 'tr.png'], '孤儿全部挪入 .trash（tr.png 原有未过期项保留）')
   })
+})
+
+// ---------- T10 模板驱动成稿 ----------
+const T10_RULE = JSON.stringify({
+  single: { shots: [{ shot: '实拍', visual: '酒款实拍：{title} 酒瓶正面照，标签清晰' }, { shot: 'UT评分', visual: 'Untappd 页面截图，显示 {ut} 分' }] },
+  collection: { shots: [{ shot: '合照', visual: '全部酒款合照实拍' }, { shot: '实拍', visual: '{item} 酒款实拍' }] },
+})
+const T10_STRUCTURE = '单酒版：…\n合集版：…'
+
+function t10State(styleFields = {}) {
+  const state = seed()
+  const { receipts } = applyOps(state, [{ op: 'add_style', name: '当个事儿办', structure: T10_STRUCTURE, ...styleFields }])
+  applyOps(state, [{ op: 'set_style', id: receipts[0].target }])
+  return state
+}
+
+test('T10 parseShotRule：正常/坏 JSON/缺组/空 shots/字段非字符串各自返回', () => {
+  assert.deepEqual(parseShotRule({ shotRule: T10_RULE }), JSON.parse(T10_RULE))
+  // 只有 single 一组也合法
+  const half = JSON.stringify({ single: { shots: [{ shot: '实拍', visual: 'v' }] } })
+  assert.deepEqual(parseShotRule({ shotRule: half }), JSON.parse(half))
+  assert.equal(parseShotRule({ shotRule: '{bad json' }), null, '坏 JSON')
+  assert.equal(parseShotRule({ shotRule: '{}' }), null, 'single/collection 一组都没有')
+  assert.equal(parseShotRule({ shotRule: JSON.stringify({ single: { shots: [] } }) }), null, 'shots 空数组')
+  assert.equal(parseShotRule({ shotRule: JSON.stringify({ single: { shots: [{ shot: 1, visual: 'v' }] } }) }), null, 'shot 非字符串')
+  assert.equal(parseShotRule({ shotRule: JSON.stringify({ collection: { shots: [{ shot: 'a' }] } }) }), null, 'visual 缺失')
+  assert.equal(parseShotRule({ shotRule: '"text"' }), null, '非对象')
+  assert.equal(parseShotRule({}), null, '未配置 shotRule')
+  assert.equal(parseShotRule(null), null, '无风格卡')
+})
+
+test('T10 detectTemplateMode：双标记 true、缺一 false、空 structure false', () => {
+  assert.equal(detectTemplateMode({ structure: '单酒版…合集版…' }), true)
+  assert.equal(detectTemplateMode({ structure: '单酒版…多酒版…' }), true)
+  assert.equal(detectTemplateMode({ structure: '单酒版…' }), false, '只有单酒版')
+  assert.equal(detectTemplateMode({ structure: '合集版…' }), false, '只有合集版')
+  assert.equal(detectTemplateMode({ structure: '' }), false)
+  assert.equal(detectTemplateMode({}), false)
+  assert.equal(detectTemplateMode(null), false)
+})
+
+test('T10 countMaterialImages：主图+merges 图计数，video 不计，无图 0', () => {
+  assert.equal(countMaterialImages({ media: { src: 'media-desk/files/a.png' }, merges: [{ media: { src: 'media-desk/files/b.jpg' } }, { media: { src: 'media-desk/files/c.webp' } }] }), 3)
+  assert.equal(countMaterialImages({ media: { src: 'media-desk/files/v.mp4' }, merges: [{ media: { src: 'media-desk/files/a.png' } }] }), 1, 'video 扩展名不计')
+  assert.equal(countMaterialImages({ media: { src: 'media-desk/assets/a.png' } }), 0, '非 files/ 目录不计')
+  assert.equal(countMaterialImages({ media: { src: 'https://example.com/a.png' } }), 0, '外链不计')
+  assert.equal(countMaterialImages({}), 0)
+  assert.equal(countMaterialImages(null), 0)
+})
+
+test('T10 guessMode：2 图 single、3 图 collection、0 图 single', () => {
+  const two = { media: { src: 'media-desk/files/a.png' }, merges: [{ media: { src: 'media-desk/files/b.jpg' } }] }
+  const three = { media: { src: 'media-desk/files/a.png' }, merges: [{ media: { src: 'media-desk/files/b.jpg' } }, { media: { src: 'media-desk/files/c.png' } }] }
+  assert.equal(guessMode(two), 'single')
+  assert.equal(guessMode(three), 'collection')
+  assert.equal(guessMode({}), 'single')
+})
+
+test('T10 planPrompts 模板+规则：mode 判定与逐镜语义注入，数量约束不进 mode 段', () => {
+  const state = t10State({ shotRule: T10_RULE })
+  const item = { ...state.items[0], media: { src: 'media-desk/files/main.png' }, merges: [{ media: { src: 'media-desk/files/ut.jpg' } }] }
+  const { system } = planPrompts(state, item, { imageCount: 2, shotCount: 6 })
+  assert.match(system, /【mode 判定】/, 'mode 判定段注入')
+  assert.match(system, /图片共 2 张/, '素材图片数给到模型')
+  assert.match(system, /"mode":"single"/)
+  assert.match(system, /「实拍」——酒款实拍/, 'single 分镜定义展开')
+  assert.match(system, /「UT评分」——Untappd/, 'UT 分镜定义展开')
+  assert.match(system, /\{title\}=条目标题/, '占位符语义说明')
+  assert.match(system, /首镜「合照」/, 'collection 首镜')
+  assert.match(system, /N 由素材里的酒款数决定/, 'collection N 说明')
+  assert.doesNotMatch(system, /shots 正好 6 个/, '规则模式下数字约束移除（真模型实测会认 schema 句无视覆盖指令）')
+  assert.match(system, /shots 的数量与顺序按下面的【分镜规则】给/, '数量语义改由规则段承接')
+  assert.match(system, /照【分镜规则】里的名字原样填/, 'shot 字段说明改按规则名，避免景别枚举带跑')
+  // 启发式提示：≥3 图时追加 collection 提示
+  const item3 = { ...item, merges: [...item.merges, { media: { src: 'media-desk/files/c.png' } }] }
+  assert.match(planPrompts(state, item3, { imageCount: 2, shotCount: 6 }).system, /按数量启发式可能是多酒合集/)
+})
+
+test('T10 planPrompts ruleMode 标记：规则模式透传 true，无规则 false（补齐逻辑凭它跳过）', () => {
+  const ruleState = t10State({ shotRule: T10_RULE })
+  assert.equal(planPrompts(ruleState, ruleOnlyItem(), { imageCount: 2, shotCount: 6 }).ruleMode, true)
+  const plain = seed()
+  assert.equal(planPrompts(plain, plain.items[0], { imageCount: 2, shotCount: 6 }).ruleMode, false)
+})
+
+test('T10 Producer 规则模式：模型守规则只给 2 镜时，不用 fallback 补到 shotCount', async () => {
+  const prompts = []
+  const rulePlan = JSON.stringify({ title: 'T', mode: 'single', cover: 'c', images: [], shots: [{ shot: '实拍', visual: '酒瓶', prompt: 'bottle' }, { shot: 'UT评分', visual: '页面', prompt: 'ut page' }] })
+  const callText = async ({ system }) => {
+    prompts.push(system)
+    if (system.includes('策划案')) return { text: rulePlan, model: 'd' }
+    return { text: '# T\n正文', model: 'd' }
+  }
+  const state = t10State({ shotRule: T10_RULE })
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-t10-'))
+  try {
+    const store = new Store(dir)
+    await store.read()
+    // 把 t10State 的 048 条目搬进这个 store，风格激活由 planPrompts 消费 snapshot 决定（这里直接注入）
+    store.state = state
+    const settings = new Settings(dir)
+    await settings.update({ imageCount: 1, shotCount: 6 })
+    const producer = new Producer({ store, settings, callText, generate: async () => ({ buffer: PNG, ext: '.png' }), ready: () => false })
+    await producer.start(state.items[0].id, { withImages: false })
+    await waitDone(producer, state.items[0].id)
+    const saved = (await store.read()).items.find(i => i.id === state.items[0].id)
+    assert.equal(saved.production.shots.length, 2, '守规则的 2 镜不被补齐')
+    assert.deepEqual(saved.production.shots.map(s => s.shot), ['实拍', 'UT评分'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('T10 planPrompts 模板无规则：只加 mode 判定；无模板无规则：与现状完全一致（回归）', () => {
+  const item = state1Item()
+  // 模板标记但 shotRule 坏 JSON：回落通用分镜行为，mode 判定仍在
+  const badState = t10State({ shotRule: '{oops' })
+  const badSystem = planPrompts(badState, { ...badState.items[0], media: { src: 'media-desk/files/a.png' } }, { imageCount: 2, shotCount: 6 }).system
+  assert.match(badSystem, /【mode 判定】/)
+  assert.doesNotMatch(badSystem, /【分镜规则】/, '坏 JSON 无分镜规则段')
+
+  // 回归：无模板标记的普通风格 → 输出与 T10 之前一致
+  const plain = seed()
+  const plainItem = plain.items[0]
+  const before = planPrompts(plain, plainItem, { imageCount: 2, shotCount: 6 }).system
+  assert.doesNotMatch(before, /【mode 判定】/)
+  assert.doesNotMatch(before, /【分镜规则】/)
+  assert.match(before, /shots 正好 6 个/)
+  // seed 状态没有任何 activeStyle，output 不含 T10 段
+  assert.equal(parseShotRule(null), null)
+  // 带 shotRule 但无模板标记：规则照样生效（两特性独立）
+  const ruleOnly = t10State({ structure: '普通的组织方式', shotRule: T10_RULE })
+  const ruleOnlySystem = planPrompts(ruleOnly, ruleOnlyItem(), { imageCount: 2, shotCount: 6 }).system
+  assert.match(ruleOnlySystem, /【分镜规则】/)
+  assert.match(ruleOnlySystem, /【mode 判定】/)
+})
+
+function state1Item() { return seed().items[0] }
+function ruleOnlyItem() { return seed().items[0] }
+
+test('T10 articlePrompts 模板模式：<template> 注入、通用 layout 让位、outline 跳过', () => {
+  const state = t10State({ shotRule: T10_RULE })
+  const plan = { title: '标题T', mode: 'collection', outline: ['小标题一', '小标题二'], facts: ['事实'] }
+  const { system } = articlePrompts(state, state.items[0], '', plan)
+  assert.match(system, /<template>[\s\S]*单酒版[\s\S]*<\/template>/, '模板骨架注入')
+  assert.match(system, /排版规则全部作废/, '模板布局指令')
+  assert.match(system, /本篇是多酒合集/, 'mode 分支句')
+  assert.match(system, /一款酒都不能漏、不能把两款并进一段/, '合集编号段逐酒约束')
+  assert.match(system, /几款酒就几个名次/, '合集排名数量约束')
+  // drinkCount 注入：编号段与排名数量绑定具体酒款数
+  const withCount = articlePrompts(state, state.items[0], '', { ...plan, drinkCount: 3 }).system
+  assert.match(withCount, /素材里共 3 款酒/, 'drinkCount 注入合集指令')
+  assert.doesNotMatch(system, /「## 小标题一」/, 'outline 小标题不注入')
+  assert.doesNotMatch(system, /3 到 5 个「## 小标题」/, '通用 layout 不注入')
+  assert.match(system, /标题已经定好：「标题T」/, 'plan.title 仍注入')
+  assert.match(system, /优先级高于一切写法参考/, 'FIDELITY 排位句')
+  // single 分支句
+  const single = articlePrompts(state, state.items[0], '', { ...plan, mode: 'single' }).system
+  assert.match(single, /本篇是单酒测评/)
+  // mode 缺省 → 走 single 文案
+  assert.match(articlePrompts(state, state.items[0], '', { title: 'T' }).system, /本篇是单酒测评/)
+})
+
+test('T10 articlePrompts 非模板：现状一致（回归，含 outline 注入）', () => {
+  const plain = seed()
+  const plan = { title: 'T', outline: ['甲', '乙'], facts: ['f'] }
+  const { system } = articlePrompts(plain, plain.items[0], '', plan)
+  assert.doesNotMatch(system, /<template>/)
+  assert.doesNotMatch(system, /排版规则全部作废/)
+  assert.match(system, /「## 甲」/, 'outline 照常注入')
+  assert.match(system, /3 到 5 个「## 小标题」/, '通用 layout 照常')
+  assert.doesNotMatch(system, /优先级高于一切写法参考/)
+  // 模板标记但未激活风格（activeStyle null）→ 非模板
+  const tplState = seed()
+  tplState.styles.push({ id: 'st_tpl', name: '模板卡', structure: T10_STRUCTURE })
+  assert.equal(articlePrompts(tplState, tplState.items[0], '', plan).system.match(/<template>/), null, '未激活不触发')
+})
+
+test('T10 STYLE_FIELDS：update_style 带 shotRule 落库读回', () => {
+  const state = seed()
+  const { receipts } = applyOps(state, [{ op: 'add_style', name: '卡', shotRule: T10_RULE }])
+  const id = receipts[0].target
+  assert.equal(state.styles.find(s => s.id === id).shotRule, T10_RULE, 'add_style 落库')
+  applyOps(state, [{ op: 'update_style', id, shotRule: '{"single":{"shots":[]}}' }])
+  assert.equal(state.styles.find(s => s.id === id).shotRule, '{"single":{"shots":[]}}', 'update_style 覆盖')
 })

@@ -170,6 +170,8 @@ export const PAGES = {
   句式: 'Sentences',
   开头: 'Openings',
   结构: 'Structure',
+  '分镜规则（可选）': 'Shot rule (optional)',
+  'JSON：{"single":{"shots":[{"shot":"实拍","visual":"酒款实拍：{title}"}]},"collection":{"shots":[{"shot":"合照","visual":"全部酒款合照实拍"},{"shot":"实拍","visual":"{item} 实拍"}]}}；占位符 {title} {ut} {item}；留空走默认分镜数量': 'JSON: {"single":{"shots":[{"shot":"实拍","visual":"酒款实拍：{title}"}]},"collection":{"shots":[{"shot":"合照","visual":"全部酒款合照实拍"},{"shot":"实拍","visual":"{item} 实拍"}]}}; placeholders {title} {ut} {item}; leave empty to use the default shot count',
   常用词: 'Go-to phrases',
   用顿号分隔: 'Separate with commas',
   绝不要: 'Avoid',
